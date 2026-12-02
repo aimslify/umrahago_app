@@ -4,6 +4,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
 import '../../widgets/umrah_app_bar.dart';
 import '../widgets/ai_suggestions_card.dart';
+import '../widgets/bookings_trend_chart.dart';
 
 class AgentAnalyticsScreen extends StatefulWidget {
   const AgentAnalyticsScreen({super.key});
@@ -127,7 +128,28 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
 
                     const SizedBox(height: 20),
 
-                    // 2. Current Month Departure Groups & Seat Fill Occupancy
+                    // 2. Performance Analytics Spikes Chart Section
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: const [
+                        Text(
+                          'Analytics Spikes',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Bookings Trend Chart
+                    const BookingsTrendChart(),
+
+                    const SizedBox(height: 20),
+
+                    // 3. Current Month Departure Groups & Seat Fill Occupancy
                     const Text(
                       'Current Month Group Departures',
                       style: TextStyle(

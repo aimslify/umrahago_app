@@ -1,10 +1,17 @@
 import 'package:flutter/material.dart';
+import '../../screens/login_screen.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
+import '../../widgets/three_d_dual_color_button.dart';
 import '../../widgets/umrah_app_bar.dart';
 
 class BookingsScreen extends StatefulWidget {
-  const BookingsScreen({super.key});
+  final bool isGuest;
+
+  const BookingsScreen({
+    super.key,
+    this.isGuest = false,
+  });
 
   @override
   State<BookingsScreen> createState() => _BookingsScreenState();
@@ -164,7 +171,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
             notificationCount: 3,
           ),
 
-          // Body Container with Acoustic Light Booking Stats & Swipeable PageView
+          // Body Container
           Expanded(
             child: Container(
               width: double.infinity,
@@ -172,105 +179,194 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 color: AppColors.background,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
               ),
-              child: Column(
-                children: [
-                  const SizedBox(height: 12),
+              child: widget.isGuest
+                  ? Padding(
+                      padding: const EdgeInsets.all(20.0),
+                      child: Center(child: _buildGuestBookingsView(context)),
+                    )
+                  : Column(
+                      children: [
+                        const SizedBox(height: 12),
 
-                  // 1. ACOUSTIC LIGHT EYE-APPEALING BOOKING COUNT OVERVIEW CARD (ABOVE TABS)
-                  _buildElegantBookingStatsCard(),
+                        // Acoustic Light Green Booking Stats Header
+                        _buildElegantBookingStatsCard(),
 
-                  const SizedBox(height: 12),
+                        const SizedBox(height: 12),
 
-                  // 2. Category Filter Tabs Row
-                  _buildCategoryFilters(),
+                        // Category Filter Tabs Row
+                        _buildCategoryFilters(),
 
-                  const SizedBox(height: 10),
+                        const SizedBox(height: 10),
 
-                  // 3. Swipeable Left-to-Right PageView Content
-                  Expanded(
-                    child: PageView.builder(
-                      controller: _pageController,
-                      itemCount: _bookingCategories.length,
-                      onPageChanged: (index) {
-                        setState(() {
-                          _currentCategoryIndex = index;
-                        });
-                        _scrollToActiveCategoryChip(index); // Auto-scrolls chip bar!
-                      },
-                      itemBuilder: (context, catIndex) {
-                        final categoryLabel =
-                            (_bookingCategories[catIndex]['label'] ?? '').toString();
-                        final filteredBookings = categoryLabel == 'All Bookings'
-                            ? _bookingsList
-                            : _bookingsList
-                                .where((b) => (b['category'] ?? '').toString() == categoryLabel)
-                                .toList();
+                        // Swipeable PageView Content
+                        Expanded(
+                          child: PageView.builder(
+                            controller: _pageController,
+                            itemCount: _bookingCategories.length,
+                            onPageChanged: (index) {
+                              setState(() {
+                                _currentCategoryIndex = index;
+                              });
+                              _scrollToActiveCategoryChip(index);
+                            },
+                            itemBuilder: (context, index) {
+                              final cat = _bookingCategories[index];
+                              final label = (cat['label'] ?? 'All').toString();
 
-                        return SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Column(
-                            children: [
-                              if (filteredBookings.isEmpty)
-                                Container(
-                                  padding: const EdgeInsets.all(24),
-                                  margin: const EdgeInsets.symmetric(
-                                      vertical: 20),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.surface,
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                        color: AppColors.borderLight),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      const Icon(
-                                        Icons.receipt_long_outlined,
-                                        color: AppColors.textSecondary,
-                                        size: 48,
-                                      ),
-                                      const SizedBox(height: 12),
-                                      const Text(
-                                        'No Bookings Found',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'You have no $categoryLabel. Discover packages on the home screen.',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              else
-                                ...filteredBookings
-                                    .map((item) => _buildBookingCard(item)),
+                              final filtered = label.contains('Upcoming')
+                                  ? _bookingsList
+                                      .where((b) =>
+                                          (b['category'] ?? '')
+                                              .toString() ==
+                                          'Upcoming')
+                                      .toList()
+                                  : label.contains('Completed')
+                                      ? _bookingsList
+                                          .where((b) =>
+                                              (b['category'] ?? '')
+                                                  .toString() ==
+                                              'Completed')
+                                          .toList()
+                                      : label.contains('Cancelled')
+                                          ? _bookingsList
+                                              .where((b) =>
+                                                  (b['category'] ?? '')
+                                                      .toString() ==
+                                                  'Cancelled')
+                                              .toList()
+                                          : _bookingsList;
 
-                              const SizedBox(height: 8),
+                              if (filtered.isEmpty) {
+                                return _buildEmptyBookingsState(context, label);
+                              }
 
-                              // Need Help Support Box Footer
-                              _buildNeedHelpCard(),
-
-                              const SizedBox(height: 80), // Space for floating nav bar
-                            ],
+                              return ListView.separated(
+                                physics: const BouncingScrollPhysics(),
+                                padding: const EdgeInsets.fromLTRB(
+                                    16, 4, 16, 90),
+                                itemCount: filtered.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 14),
+                                itemBuilder: (context, idx) {
+                                  final item = filtered[idx];
+                                  return _buildBookingCard(item);
+                                },
+                              );
+                            },
                           ),
-                        );
-                      },
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildGuestBookingsView(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: AppColors.royalGold.withValues(alpha: 0.40),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: const BoxDecoration(
+              color: AppColors.islamicMist,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.confirmation_number_outlined,
+              color: AppColors.primary,
+              size: 38,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'No Active Bookings Found',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Log in or register your account to view your confirmed Umrah package bookings, download e-tickets, and track Saudi visa status.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 20),
+          ThreeDDualColorButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => const LoginScreen(),
+                ),
+              );
+            },
+            text: 'Log In to View Bookings',
+            icon: Icons.login_rounded,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyBookingsState(BuildContext context, String categoryLabel) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(
+              Icons.receipt_long_outlined,
+              color: AppColors.textSecondary,
+              size: 48,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'No $categoryLabel Bookings',
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'You have no $categoryLabel bookings. Discover packages on the home screen.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

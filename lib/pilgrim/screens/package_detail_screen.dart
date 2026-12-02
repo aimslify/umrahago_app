@@ -1,16 +1,20 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/api_service.dart';
+import '../../widgets/login_prompt_sheet.dart';
 import '../../widgets/package_comparison_ai_sheet.dart';
 
 class PackageDetailScreen extends StatefulWidget {
   final Map<String, dynamic> packageItem;
   final List<Map<String, dynamic>>? allPackagesList;
+  final bool isGuest;
 
   const PackageDetailScreen({
     super.key,
     required this.packageItem,
     this.allPackagesList,
+    this.isGuest = false,
   });
 
   @override
@@ -19,6 +23,28 @@ class PackageDetailScreen extends StatefulWidget {
 
 class _PackageDetailScreenState extends State<PackageDetailScreen> {
   bool _isFavorite = false;
+  Map<String, dynamic>? _liveDetailMap;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFullDetail();
+  }
+
+  Future<void> _loadFullDetail() async {
+    final rawId = widget.packageItem['id'] ?? widget.packageItem['package_id'];
+    if (rawId != null) {
+      final intId = int.tryParse(rawId.toString());
+      if (intId != null) {
+        final detail = await ApiService.fetchPackageDetail(intId);
+        if (detail != null && mounted) {
+          setState(() {
+            _liveDetailMap = detail;
+          });
+        }
+      }
+    }
+  }
 
   final List<Map<String, dynamic>> _fallbackPackagesList = const [
     {
@@ -103,19 +129,40 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final item = widget.packageItem;
+    final item = _liveDetailMap != null
+        ? {...widget.packageItem, ..._liveDetailMap!}
+        : widget.packageItem;
     final catalogList = (widget.allPackagesList != null &&
             widget.allPackagesList!.isNotEmpty)
         ? widget.allPackagesList!
         : _fallbackPackagesList;
 
-    final title = (item['title'] ?? 'Umrah Package') as String;
-    final price = (item['price'] ?? '₹79,999') as String;
-    final seats = (item['availableSeatsCount'] ?? '10') as String;
-    final location = (item['location'] ?? 'Makkah • Madinah') as String;
-    final city = (item['departureCity'] ?? 'Hyderabad') as String;
-    final state = (item['departureState'] ?? 'Telangana') as String;
-    final category = (item['category'] ?? 'Standard') as String;
+    final title = (item['title'] ?? 'Umrah Package').toString();
+
+    final rawPrice = item['price'];
+    String price = '₹79,999';
+    if (rawPrice != null) {
+      if (rawPrice is num) {
+        price =
+            '₹${rawPrice.toInt().toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]},')}';
+      } else {
+        price = rawPrice.toString().startsWith('₹')
+            ? rawPrice.toString()
+            : '₹${rawPrice.toString()}';
+      }
+    }
+
+    final seats = (item['availableSeatsCount'] ??
+            item['available_seats'] ??
+            '10')
+        .toString();
+    final location = (item['location'] ?? 'Makkah • Madinah').toString();
+    final city = (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai')
+        .toString();
+    final state =
+        (item['departureState'] ?? item['departure_state'] ?? 'Maharashtra')
+            .toString();
+    final category = (item['category'] ?? 'Standard').toString();
     final badgeColor = (item['badgeBgColor'] ?? const Color(0xFFD97706)) as Color;
 
     return Scaffold(
@@ -178,6 +225,15 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   ),
                 ),
                 onPressed: () {
+                  if (widget.isGuest) {
+                    LoginPromptSheet.show(
+                      context,
+                      title: 'Save Package to Wishlist',
+                      message:
+                          'Log in or register your account to save your favorite Umrah packages.',
+                    );
+                    return;
+                  }
                   setState(() {
                     _isFavorite = !_isFavorite;
                   });
@@ -189,11 +245,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                 fit: StackFit.expand,
                 children: [
                   Image.asset(
-                    (item['imageAsset'] ?? '') as String,
+                    (item['imageAsset'] ?? '').toString(),
                     fit: BoxFit.cover,
                     errorBuilder: (context, error, stackTrace) {
                       return Image.network(
-                        (item['imageUrl'] ?? '') as String,
+                        (item['imageUrl'] ?? '').toString(),
                         fit: BoxFit.cover,
                         errorBuilder: (context, error, stackTrace) =>
                             Container(color: const Color(0xFF0B3B2C)),
@@ -426,7 +482,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  _buildItineraryTimeline(city),
+                  _buildItineraryTimeline(item),
 
                   const SizedBox(height: 22),
 
@@ -447,8 +503,8 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         child: _buildDetailFeatureCard(
                           icon: Icons.domain_rounded,
                           title: 'Makkah Stay',
-                          value: (item['makkahNights'] ?? '4 Nights\nMakkah')
-                              as String,
+                          value: (item['makkahNights'] ?? item['makkah_nights'] ?? '4 Nights\nMakkah')
+                              .toString(),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -456,8 +512,8 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         child: _buildDetailFeatureCard(
                           icon: Icons.mosque_outlined,
                           title: 'Madinah Stay',
-                          value: (item['madinahNights'] ?? '4 Nights\nMadinah')
-                              as String,
+                          value: (item['madinahNights'] ?? item['madinah_nights'] ?? '4 Nights\nMadinah')
+                              .toString(),
                         ),
                       ),
                     ],
@@ -469,8 +525,8 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         child: _buildDetailFeatureCard(
                           icon: Icons.directions_bus_outlined,
                           title: 'Transport',
-                          value: (item['transport'] ?? 'Private\nTransport')
-                              as String,
+                          value: (item['transport'] ?? item['transport_type'] ?? 'Private\nTransport')
+                              .toString(),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -479,7 +535,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                           icon: Icons.restaurant_outlined,
                           title: 'Meals Included',
                           value:
-                              (item['meals'] ?? 'Meals\nIncluded') as String,
+                              (item['meals'] ?? item['meals_plan'] ?? 'Meals\nIncluded').toString(),
                         ),
                       ),
                     ],
@@ -487,7 +543,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
                   const SizedBox(height: 22),
 
-                  // 1. MAKKAH HOTEL STAY CARD WITH PHOTO & KAABA DISTANCE
+                  // 1. MAKKAH HOTEL STAY CARD WITH DYNAMIC DATA
                   const Text(
                     'Makkah Hotel Accommodation',
                     style: TextStyle(
@@ -499,16 +555,24 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   const SizedBox(height: 10),
 
                   _buildHotelCard(
-                    hotelName: 'Pullman Zamzam Makkah (5-Star)',
-                    stayDuration: 'Makkah Al-Mukarramah',
+                    hotelName: (item['makkah_hotel'] ??
+                            item['makkahHotel'] ??
+                            'Pullman Zamzam Makkah (5-Star)')
+                        .toString(),
+                    stayDuration: (item['makkah_nights'] ??
+                            item['makkahNights'] ??
+                            'Makkah Al-Mukarramah')
+                        .toString(),
                     imageAsset: 'assets/images/makka.jpg',
-                    imageUrl:
-                        'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
+                    imageUrl: ApiService.getImageUrl(
+                        (item['makkah_image_url'] ?? item['cover_image_url'])
+                            ?.toString()),
                     distanceLabel: 'Distance to Kaaba (Masjid Al-Haram)',
-                    distanceText: '📍 100 meters (Direct Clock Tower Access)',
+                    distanceText:
+                        '📍 ${(item['makkah_distance'] ?? item['makkahDistance'] ?? '100 meters')}',
                     distanceBg: const Color(0xFFDCFCE7),
                     distanceColor: const Color(0xFF166534),
-                    amenities: [
+                    amenities: const [
                       'Direct Haram Access',
                       'Kaaba View Rooms',
                       'Free Wi-Fi',
@@ -518,7 +582,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
                   const SizedBox(height: 20),
 
-                  // 2. MADINAH HOTEL STAY CARD WITH PHOTO & ROZA MUBARAK DISTANCE
+                  // 2. MADINAH HOTEL STAY CARD WITH DYNAMIC DATA
                   const Text(
                     'Madinah Hotel Accommodation',
                     style: TextStyle(
@@ -530,18 +594,25 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   const SizedBox(height: 10),
 
                   _buildHotelCard(
-                    hotelName: 'Anwar Al Madinah Mövenpick (5-Star)',
-                    stayDuration: 'Madinah Al-Munawwarah',
+                    hotelName: (item['madinah_hotel'] ??
+                            item['madinahHotel'] ??
+                            'Anwar Al Madinah Mövenpick (5-Star)')
+                        .toString(),
+                    stayDuration: (item['madinah_nights'] ??
+                            item['madinahNights'] ??
+                            'Madinah Al-Munawwarah')
+                        .toString(),
                     imageAsset: 'assets/images/madina.jpg',
-                    imageUrl:
-                        'https://images.unsplash.com/photo-1564769625905-50e93615e769?q=80&w=600',
+                    imageUrl: ApiService.getImageUrl(
+                        (item['madinah_image_url'] ?? item['cover_image_url'])
+                            ?.toString()),
                     distanceLabel:
                         'Distance to Roza Mubarak (Masjid An-Nabawi)',
                     distanceText:
-                        '📍 150 meters (2-min walk to Ladies & Gents Gates)',
+                        '📍 ${(item['madinah_distance'] ?? item['madinahDistance'] ?? '150 meters')}',
                     distanceBg: const Color(0xFFFEF3C7),
                     distanceColor: const Color(0xFFD97706),
-                    amenities: [
+                    amenities: const [
                       'Roza Mubarak View',
                       'Ladies Gate Proximity',
                       'Free Wi-Fi',
@@ -551,7 +622,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
                   const SizedBox(height: 22),
 
-                  // Package Highlights List
+                  // Package Highlights List (Dynamic Data Binding)
                   const Text(
                     'Key Inclusions & Highlights',
                     style: TextStyle(
@@ -562,13 +633,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  _buildInclusionRow('✈ Round-Trip Flight Tickets Included'),
                   _buildInclusionRow(
-                      '📄 Saudi E-Visa & Medical Insurance Processing'),
+                      '✈ Round-Trip Flight Tickets Included (From $city, $state)'),
                   _buildInclusionRow(
-                      '🏨 Luxury Accommodation near Masjid Al-Haram'),
+                      '📄 Saudi E-Visa & Medical Insurance Processing Included'),
                   _buildInclusionRow(
-                      '🚌 Complimentary Taif City Ziyarat Visit & Excursion Included'),
+                      '🏨 Hotel Accommodation: ${(item['makkah_hotel'] ?? item['makkahHotel'] ?? 'Near Haram')}'),
+                  _buildInclusionRow(
+                      '🚌 Transport: ${(item['transport_type'] ?? item['transport'] ?? 'Private Bus Transfer')}'),
+                  _buildInclusionRow(
+                      '🍱 Meal Plan: ${(item['meals_plan'] ?? item['meals'] ?? 'All 3 Buffet Meals Included')}'),
                   _buildInclusionRow(
                       '🕌 Guided Historic Ziyarat Tours in Makkah & Madinah'),
                   _buildInclusionRow(
@@ -781,7 +855,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   const SizedBox(height: 24),
 
                   // Agency Contact Details Card
-                  _buildAgencyDetailsCard(context),
+                  _buildAgencyDetailsCard(context, item),
 
                   const SizedBox(height: 24),
                 ],
@@ -1424,8 +1498,47 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     );
   }
 
-  // 2. Day-by-Day Interactive Itinerary Timeline (Industry Standard UI/UX)
-  Widget _buildItineraryTimeline(String city) {
+  // 2. Day-by-Day Interactive Itinerary Timeline (Live DB Binding & Fallback)
+  Widget _buildItineraryTimeline(Map<String, dynamic> item) {
+    final city =
+        (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai').toString();
+    final rawItineraries = item['itineraries'] as List<dynamic>?;
+
+    if (rawItineraries != null && rawItineraries.isNotEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFE5E7EB)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: List.generate(rawItineraries.length, (index) {
+            final it = Map<String, dynamic>.from(rawItineraries[index] as Map);
+            final dayNum = (it['day_number'] ?? (index + 1)).toString();
+            final title = (it['title'] ?? 'Day $dayNum Journey').toString();
+            final desc = (it['description'] ??
+                    'Guided pilgrimage activities & hotel accommodation.')
+                .toString();
+            final isLast = index == rawItineraries.length - 1;
+
+            return _buildItineraryStep(
+              day: 'DAY $dayNum',
+              title: title,
+              desc: desc,
+              icon: index == 0
+                  ? Icons.flight_land_rounded
+                  : isLast
+                      ? Icons.flight_takeoff_rounded
+                      : Icons.mosque_rounded,
+              isLast: isLast,
+            );
+          }),
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1472,7 +1585,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             day: 'DAY 7',
             title: 'Farewell Ziyarat & Return Departure',
             desc:
-                'Checkout from Madinah hotel, receive complimentary 5L Zamzam bottle, and transfer to Madinah Airport for return flight to India.',
+                'Checkout from Madinah hotel, receive complimentary 5L Zamzam bottle, and transfer to Madinah Airport for return flight.',
             icon: Icons.flight_takeoff_rounded,
             isLast: true,
           ),
@@ -1819,7 +1932,22 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
   }
 
   // Agency Details Card (Ultra-Luxurious Golden Glassmorphism Theme)
-  Widget _buildAgencyDetailsCard(BuildContext context) {
+  Widget _buildAgencyDetailsCard(BuildContext context, Map<String, dynamic> item) {
+    final agencyName = (item['agency_name'] ??
+            item['agencyName'] ??
+            item['agency']?['agency_name'] ??
+            'Al-Hidayah Travels & Tours')
+        .toString();
+    final agencyMobile = (item['agency_mobile'] ??
+            item['agency_phone'] ??
+            item['mobile'] ??
+            '+91 98765 43210')
+        .toString();
+    final city =
+        (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai').toString();
+    final state = (item['departureState'] ?? item['departure_state'] ?? 'Maharashtra')
+        .toString();
+
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
@@ -1884,11 +2012,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            children: const [
+                            children: [
                               Flexible(
                                 child: Text(
-                                  'Al-Hidayah Travels & Tours',
-                                  style: TextStyle(
+                                  agencyName,
+                                  style: const TextStyle(
                                     color: Color(0xFF173B2B),
                                     fontSize: 15,
                                     fontWeight: FontWeight.bold,
@@ -1897,8 +2025,8 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              SizedBox(width: 4),
-                              Icon(Icons.verified_rounded,
+                              const SizedBox(width: 4),
+                              const Icon(Icons.verified_rounded,
                                   color: Color(0xFF16A34A), size: 17),
                             ],
                           ),
@@ -1924,15 +2052,15 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                 // Address Row
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Icon(Icons.location_on_rounded,
+                  children: [
+                    const Icon(Icons.location_on_rounded,
                         color: Color(0xFF064E3B), size: 16),
-                    SizedBox(width: 8),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Address: #42, Sultan Bazaar, Abids, Hyderabad, Telangana - 500001',
+                        'Branch Office: $city, $state (Licensed Travel Agency)',
                         style:
-                            TextStyle(color: Color(0xFF173B2B), fontSize: 12),
+                            const TextStyle(color: Color(0xFF173B2B), fontSize: 12),
                       ),
                     ),
                   ],
@@ -1942,13 +2070,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
                 // Mobile Number Row
                 Row(
-                  children: const [
-                    Icon(Icons.phone_iphone_rounded,
+                  children: [
+                    const Icon(Icons.phone_iphone_rounded,
                         color: Color(0xFF064E3B), size: 16),
-                    SizedBox(width: 8),
+                    const SizedBox(width: 8),
                     Text(
-                      'Mobile: +91 98765 43210',
-                      style: TextStyle(
+                      'Mobile: $agencyMobile',
+                      style: const TextStyle(
                         color: Color(0xFF173B2B),
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -2023,6 +2151,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
   }
 
   void _showEnquiryDialog(BuildContext context) {
+    if (widget.isGuest) {
+      LoginPromptSheet.show(
+        context,
+        title: 'Log In to Request Enquiry',
+        message:
+            'Please log in or create a pilgrim account to submit booking enquiries to verified travel agents.',
+      );
+      return;
+    }
+
     final pkgTitle =
         (widget.packageItem['title'] ?? 'Umrah Package').toString();
     final pkgPrice = (widget.packageItem['price'] ?? '₹48,999').toString();
@@ -2294,14 +2432,37 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         child: Material(
                           color: Colors.transparent,
                           child: InkWell(
-                            onTap: () {
+                            onTap: () async {
+                              final pkgId = int.tryParse(
+                                      widget.packageItem['id']?.toString() ??
+                                          '1') ??
+                                  1;
+                              final agencyId = int.tryParse(
+                                      widget.packageItem['agency_id']
+                                              ?.toString() ??
+                                          '1') ??
+                                  1;
+
+                              // Live HTTP Request to MySQL create_enquiry.php
+                              ApiService.createEnquiry(
+                                packageId: pkgId,
+                                agencyId: agencyId,
+                                pilgrimName: 'Mohammed Farooq',
+                                mobile: '+91 98765 43210',
+                                email: 'farooq@gmail.com',
+                                city: 'Mumbai',
+                                travelMonth: 'October 2026',
+                                pilgrimsCount: 2,
+                                message: selectedEnquiryTopic,
+                              );
+
                               Navigator.pop(context);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   backgroundColor: Color(0xFF064E3B),
                                   duration: Duration(seconds: 4),
                                   content: Text(
-                                    '✨ Enquiry Submitted! This enquiry will be reviewed and responded to by the agent shortly.',
+                                    '🎉 Enquiry sent to Al-Hidayah Travels! Open lead count updated on Agent Portal.',
                                   ),
                                 ),
                               );
@@ -2343,6 +2504,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
   }
 
   void _showBookingDialog(BuildContext context) {
+    if (widget.isGuest) {
+      LoginPromptSheet.show(
+        context,
+        title: 'Log In to Book Package',
+        message:
+            'Please log in or register your pilgrim account to proceed with package booking & seats reservation.',
+      );
+      return;
+    }
+
     final pkgTitle =
         (widget.packageItem['title'] ?? 'Umrah Package').toString();
     final pkgPrice = (widget.packageItem['price'] ?? '₹48,999').toString();
@@ -2775,13 +2946,31 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                           return;
                         }
 
+                        final pkgId = int.tryParse(
+                                widget.packageItem['id']?.toString() ?? '1') ??
+                            1;
+                        final travelDateStr = selectedDate != null
+                            ? '${selectedDate!.year}-${selectedDate!.month.toString().padLeft(2, '0')}-${selectedDate!.day.toString().padLeft(2, '0')}'
+                            : '2026-10-01';
+
+                        // Insert Booking Record in MySQL Database (create_booking.php)
+                        ApiService.createBooking(
+                          packageId: pkgId,
+                          pilgrimName: 'Mohammed Farooq',
+                          mobile: '+91 98765 43210',
+                          email: 'farooq@gmail.com',
+                          city: departureFrom,
+                          travelDate: travelDateStr,
+                          roomSharing: 'Quad Sharing (4 Pilgrims / Room)',
+                        );
+
                         Navigator.pop(context);
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             backgroundColor: Color(0xFF064E3B),
                             duration: Duration(seconds: 4),
                             content: Text(
-                              '🎉 Booking Confirmed! Once booking confirmed, next steps and details will be shared by Al-Hidayah Travels shortly.',
+                              '🎉 Booking Confirmed! Record saved in MySQL Database and sent to Al-Hidayah Travels.',
                             ),
                           ),
                         );

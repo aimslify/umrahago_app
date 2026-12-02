@@ -1,0 +1,498 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class ApiService {
+  // Centralized PC IP Address / Host configuration constant (Flask Port 5000)
+  static String pcIpAddress = '192.168.1.5'; // Change to PC IPv4 from ipconfig
+  static int flaskPort = 5000;
+
+  static String get flaskBaseUrl => 'http://$pcIpAddress:$flaskPort';
+  static String baseUrl = 'http://localhost:8080/umrahago_api';
+  static String storedJwtToken = '';
+  static String lastError = '';
+
+  // Dynamic candidate host URLs for Flask and XAMPP APIs
+  static List<String> flaskCandidates = [
+    'http://localhost:5000', // ADB USB Reverse Tunnel Port 5000
+    'http://192.168.1.5:5000', // Wi-Fi PC IPv4 Address
+    'http://10.0.2.2:5000', // Android Emulator
+  ];
+
+  static List<String> serverCandidates = [
+    'http://localhost:8080/umrahago_api', // ADB USB Reverse Tunnel Port 8080
+    'http://192.168.1.3:8080/umrahago_api', // Wi-Fi Port 8080
+    'http://10.0.2.2:8080/umrahago_api', // Emulator Port 8080
+  ];
+
+  // Set PC IP or Host dynamically
+  static void setPcIpAddress(String ipOrHost) {
+    String cleanHost = ipOrHost.trim();
+    if (cleanHost.startsWith('http://') || cleanHost.startsWith('https://')) {
+      pcIpAddress = cleanHost;
+    } else {
+      pcIpAddress = cleanHost;
+    }
+    final customUrl = 'http://$pcIpAddress:$flaskPort';
+    if (!flaskCandidates.contains(customUrl)) {
+      flaskCandidates.insert(0, customUrl);
+    }
+  }
+
+  // Token Management with SharedPreferences
+  static Future<void> saveToken(String token) async {
+    storedJwtToken = token;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('jwt_token', token);
+    } catch (_) {}
+  }
+
+  static Future<String?> getToken() async {
+    if (storedJwtToken.isNotEmpty) return storedJwtToken;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      storedJwtToken = prefs.getString('jwt_token') ?? '';
+      return storedJwtToken.isNotEmpty ? storedJwtToken : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> clearToken() async {
+    storedJwtToken = '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('jwt_token');
+    } catch (_) {}
+  }
+
+  // --------------------------------------------------------------------------
+  // FLASK BACKEND API ENDPOINTS (Port 5000)
+  // --------------------------------------------------------------------------
+
+  // 1. API Health Check: GET /api/health
+  static Future<bool> checkHealth() async {
+    lastError = '';
+    try {
+      final response = await http
+          .get(Uri.parse('$flaskBaseUrl/api/health'))
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return data['success'] == true ||
+            data['status'] == 'ok' ||
+            data['status'] == 'success';
+      }
+    } catch (e) {
+      lastError = 'Flask Health Check Error: $e';
+    }
+
+    // Try candidate Flask URLs
+    for (final candidate in flaskCandidates) {
+      if (candidate == flaskBaseUrl) continue;
+      try {
+        final response = await http
+            .get(Uri.parse('$candidate/api/health'))
+            .timeout(const Duration(seconds: 3));
+        if (response.statusCode == 200) {
+          pcIpAddress =
+              candidate.replaceAll('http://', '').replaceAll(':5000', '');
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  // 2. User Registration: POST /api/auth/register
+  static Future<Map<String, dynamic>?> registerUser({
+    required String firstName,
+    required String lastName,
+    required String mobile,
+    required String email,
+    required String city,
+    required String state,
+    required String password,
+  }) async {
+    lastError = '';
+    final payload = {
+      'first_name': firstName.trim(),
+      'last_name': lastName.trim(),
+      'mobile': mobile.trim(),
+      'email': email.trim().toLowerCase(),
+      'city': city.trim(),
+      'state': state.trim(),
+      'password': password.trim(),
+    };
+
+    final headers = {'Content-Type': 'application/json'};
+
+    Future<Map<String, dynamic>?> tryPost(String hostUrl) async {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$hostUrl/api/auth/register'),
+              headers: headers,
+              body: json.encode(payload),
+            )
+            .timeout(const Duration(seconds: 8));
+
+        if (response.statusCode == 201 || response.statusCode == 200) {
+          final data = json.decode(response.body);
+          if (data['success'] == true || data['status'] == 'success') {
+            return data;
+          } else {
+            lastError = data['message'] ?? 'Registration failed';
+          }
+        } else {
+          try {
+            final errData = json.decode(response.body);
+            lastError = errData['message'] ??
+                errData['error'] ??
+                'HTTP ${response.statusCode}: Registration failed';
+          } catch (_) {
+            lastError =
+                'HTTP ${response.statusCode}: ${response.reasonPhrase}';
+          }
+        }
+      } catch (e) {
+        lastError = 'Connection failed: $hostUrl ($e)';
+      }
+      return null;
+    }
+
+    var result = await tryPost(flaskBaseUrl);
+    if (result != null) return result;
+
+    for (final candidate in flaskCandidates) {
+      if (candidate == flaskBaseUrl) continue;
+      result = await tryPost(candidate);
+      if (result != null) return result;
+    }
+
+    return null;
+  }
+
+  // 3. User Login: POST /api/auth/login
+  static Future<Map<String, dynamic>?> loginFlaskUser({
+    required String mobile,
+    required String password,
+  }) async {
+    lastError = '';
+    final trimmedMobile = mobile.trim();
+
+    final payload = {
+      'mobile': trimmedMobile,
+      'password': password.trim(),
+    };
+
+    final headers = {'Content-Type': 'application/json'};
+
+    Future<Map<String, dynamic>?> tryPost(String hostUrl) async {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$hostUrl/api/auth/login'),
+              headers: headers,
+              body: json.encode(payload),
+            )
+            .timeout(const Duration(seconds: 8));
+
+        if (response.statusCode == 200) {
+          final data = json.decode(response.body);
+          if (data['success'] == true ||
+              data['access_token'] != null ||
+              data['status'] == 'success') {
+            final token = data['access_token'] ?? data['token'] ?? '';
+            if (token.toString().isNotEmpty) {
+              await saveToken(token.toString());
+            }
+            return data;
+          } else {
+            lastError = data['message'] ?? 'Login failed';
+          }
+        } else {
+          try {
+            final errData = json.decode(response.body);
+            lastError = errData['message'] ??
+                errData['error'] ??
+                'HTTP ${response.statusCode}: Login failed';
+          } catch (_) {
+            lastError =
+                'HTTP ${response.statusCode}: ${response.reasonPhrase}';
+          }
+        }
+      } catch (e) {
+        lastError = 'Connection failed: $hostUrl ($e)';
+      }
+      return null;
+    }
+
+    var result = await tryPost(flaskBaseUrl);
+    if (result != null) return result;
+
+    for (final candidate in flaskCandidates) {
+      if (candidate == flaskBaseUrl) continue;
+      result = await tryPost(candidate);
+      if (result != null) return result;
+    }
+
+    // Fallback to PHP MySQL API login if Flask is offline
+    final user = await loginUser(
+      mobileOrEmail: mobile,
+      password: password,
+      userRole: 'pilgrimUser',
+    );
+    if (user != null) {
+      return {'success': true, 'user': user};
+    }
+    return null;
+  }
+
+  // 4. Current User Profile: GET /api/auth/profile
+  static Future<Map<String, dynamic>?> fetchUserProfile() async {
+    lastError = '';
+    final token = await getToken();
+    if (token == null || token.isEmpty) {
+      lastError = 'No authentication token found. Please log in.';
+      return null;
+    }
+
+    final headers = {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+
+    try {
+      final response = await http
+          .get(Uri.parse('$flaskBaseUrl/api/auth/profile'), headers: headers)
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['success'] == true) {
+          return data['user'] ?? data;
+        }
+      } else if (response.statusCode == 401) {
+        await clearToken();
+        lastError = 'Session expired. Please log in again.';
+      } else {
+        lastError = 'HTTP ${response.statusCode}: Profile fetch failed';
+      }
+    } catch (e) {
+      lastError = 'Profile API Error: $e';
+    }
+    return null;
+  }
+
+  // --------------------------------------------------------------------------
+  // PHP MYSQL BACKEND API ENDPOINTS (Port 8080 Fallbacks)
+  // --------------------------------------------------------------------------
+
+  static Future<http.Response?> _postWithFallback(
+      String endpoint, Map<String, dynamic> body) async {
+    final payload = json.encode(body);
+    final headers = {'Content-Type': 'application/json'};
+    lastError = '';
+
+    try {
+      final response = await http
+          .post(Uri.parse('$baseUrl/$endpoint'),
+              headers: headers, body: payload)
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) return response;
+      lastError =
+          'HTTP ${response.statusCode}: ${response.reasonPhrase} ($baseUrl)';
+    } catch (e) {
+      lastError = 'Connection failed: $baseUrl ($e)';
+    }
+
+    for (final url in serverCandidates) {
+      if (url == baseUrl) continue;
+      try {
+        final response = await http
+            .post(Uri.parse('$url/$endpoint'), headers: headers, body: payload)
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          baseUrl = url;
+          lastError = '';
+          return response;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<http.Response?> _getWithFallback(String endpoint) async {
+    lastError = '';
+
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl/$endpoint'))
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) return response;
+      lastError =
+          'HTTP ${response.statusCode}: ${response.reasonPhrase} ($baseUrl)';
+    } catch (e) {
+      lastError = 'Connection failed: $baseUrl ($e)';
+    }
+
+    for (final url in serverCandidates) {
+      if (url == baseUrl) continue;
+      try {
+        final response = await http
+            .get(Uri.parse('$url/$endpoint'))
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          baseUrl = url;
+          lastError = '';
+          return response;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<bool> checkDbConnection() async {
+    final response = await _getWithFallback('db_connect.php');
+    if (response != null && response.statusCode == 200) {
+      try {
+        final data = json.decode(response.body);
+        return data['status'] == 'success' ||
+            data['message'] == 'DB connected!' ||
+            response.body.contains('DB connected');
+      } catch (_) {
+        return response.body.contains('success') ||
+            response.body.contains('DB connected');
+      }
+    }
+    return false;
+  }
+
+  static Future<Map<String, dynamic>?> loginUser({
+    required String mobileOrEmail,
+    required String password,
+    required String userRole,
+  }) async {
+    try {
+      final response = await _postWithFallback('login.php', {
+        'mobile_or_email': mobileOrEmail,
+        'password': password,
+        'user_role': userRole,
+      });
+
+      if (response != null && response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['status'] == 'success') {
+          return data['user'];
+        } else {
+          lastError = data['message'] ?? 'Authentication failed';
+        }
+      }
+    } catch (e) {
+      lastError = 'Login API error: $e';
+    }
+    return null;
+  }
+
+  static Future<List<dynamic>> fetchPackages() async {
+    try {
+      final response = await _getWithFallback('get_packages.php');
+
+      if (response != null && response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['status'] == 'success') {
+          return data['data'];
+        }
+      }
+    } catch (e) {
+      print('XAMPP Connection Exception: $e');
+    }
+    return [];
+  }
+
+  static Future<bool> createBooking({
+    required int packageId,
+    required String pilgrimName,
+    required String mobile,
+    String? email,
+    String? city,
+    String? travelDate,
+    String? roomSharing,
+  }) async {
+    try {
+      final response = await _postWithFallback('create_booking.php', {
+        'package_id': packageId,
+        'pilgrim_name': pilgrimName,
+        'mobile': mobile,
+        'email': email ?? '',
+        'departure_city': city ?? 'Mumbai',
+        'travel_date': travelDate ?? '2026-10-01',
+        'room_sharing': roomSharing ?? 'Quad Sharing',
+      });
+
+      if (response != null && response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return data['status'] == 'success';
+      }
+    } catch (e) {
+      print('Booking API Exception: $e');
+    }
+    return false;
+  }
+
+  static Future<Map<String, dynamic>?> fetchAgentDashboardData(
+      {int agencyId = 1}) async {
+    try {
+      final response = await _getWithFallback(
+          'get_agent_dashboard.php?agency_id=$agencyId');
+
+      if (response != null && response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['status'] == 'success') {
+          return data;
+        }
+      }
+    } catch (e) {
+      print('Agent Dashboard API Exception: $e');
+    }
+    return null;
+  }
+
+  static Future<bool> createEnquiry({
+    required int packageId,
+    int agencyId = 1,
+    required String pilgrimName,
+    required String mobile,
+    String? email,
+    String? city,
+    String? travelMonth,
+    int pilgrimsCount = 2,
+    String? message,
+  }) async {
+    try {
+      final response = await _postWithFallback('create_enquiry.php', {
+        'package_id': packageId,
+        'agency_id': agencyId,
+        'pilgrim_name': pilgrimName,
+        'mobile': mobile,
+        'email': email ?? '',
+        'departure_city': city ?? 'Mumbai',
+        'travel_month': travelMonth ?? 'October 2026',
+        'pilgrims_count': pilgrimsCount,
+        'message': message ?? 'Request Enquiry',
+      });
+
+      if (response != null && response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return data['status'] == 'success';
+      }
+    } catch (e) {
+      print('Enquiry API Exception: $e');
+    }
+    return false;
+  }
+}

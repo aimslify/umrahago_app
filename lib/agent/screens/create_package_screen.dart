@@ -2,9 +2,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../services/api_service.dart';
 
 class CreatePackageScreen extends StatefulWidget {
-  const CreatePackageScreen({super.key});
+  final Map<String, dynamic>? userData;
+
+  const CreatePackageScreen({super.key, this.userData});
 
   @override
   State<CreatePackageScreen> createState() => _CreatePackageScreenState();
@@ -12,6 +15,20 @@ class CreatePackageScreen extends StatefulWidget {
 
 class _CreatePackageScreenState extends State<CreatePackageScreen> {
   int _currentStep = 1; // Step 1 to 4 Series Wizard
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.userData != null) {
+      final nameVal = (widget.userData?['agency_name'] ??
+              widget.userData?['full_name'] ??
+              '')
+          .toString();
+      if (nameVal.isNotEmpty) {
+        _agencyController.text = nameVal;
+      }
+    }
+  }
 
   // Step 1: Basic Info & Pricing Controllers
   final _titleController =
@@ -714,7 +731,7 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
     }
   }
 
-  void _publishPackageToMarket() {
+  void _publishPackageToMarket() async {
     if (!_termsAgreed) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -725,6 +742,53 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
       );
       return;
     }
+
+    // Call API to insert package into MySQL database
+    final title = _titleController.text.trim().isNotEmpty
+        ? _titleController.text.trim()
+        : 'Custom Umrah Package';
+    final priceVal = double.tryParse(
+            _priceController.text.replaceAll(RegExp(r'[^0-9.]'), '')) ??
+        44999.0;
+    final totalSeatsVal = int.tryParse(_seatsController.text) ?? 30;
+
+    await ApiService.createPackage(
+      agencyId: 1,
+      title: title,
+      category: _selectedCategory,
+      destinationType: 'Umrah',
+      badgeText: _selectedCategory.toUpperCase(),
+      departureCity: _citySearchController.text.isNotEmpty
+          ? _citySearchController.text
+          : 'Mumbai',
+      departureState: _stateController.text.isNotEmpty
+          ? _stateController.text
+          : 'Maharashtra',
+      price: priceVal,
+      availableSeats: totalSeatsVal,
+      totalSeats: totalSeatsVal,
+      durationDays: int.tryParse(_durationDaysController.text) ?? 7,
+      validityExpiryDate: '2026-12-31',
+      hotelRatingStars: '4★ Star',
+      makkahHotel: _makkahHotelController.text.isNotEmpty
+          ? _makkahHotelController.text
+          : 'Pullman Zamzam Makkah',
+      makkahDistance: _makkahDistanceController.text.isNotEmpty
+          ? _makkahDistanceController.text
+          : '100m Clock Tower',
+      makkahNights: _makkahNights,
+      madinahHotel: _madinahHotelController.text.isNotEmpty
+          ? _madinahHotelController.text
+          : 'Anwar Al Madinah Mövenpick',
+      madinahDistance: _madinahDistanceController.text.isNotEmpty
+          ? _madinahDistanceController.text
+          : '150m Gates',
+      madinahNights: _madinahNights,
+      transportType: 'Private Luxury Transit',
+      mealsPlan: '3 Meals Daily Included',
+      coverImageUrl:
+          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
+    );
 
     // Show Animated Success Modal
     showDialog(

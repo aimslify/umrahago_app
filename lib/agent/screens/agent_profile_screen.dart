@@ -1,14 +1,22 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../models/user_role.dart';
 import '../../screens/faq_screen.dart';
 import '../../screens/login_screen.dart';
+import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
 import '../../widgets/umrah_app_bar.dart';
 
 class AgentProfileScreen extends StatefulWidget {
-  const AgentProfileScreen({super.key});
+  final Map<String, dynamic>? userData;
+
+  const AgentProfileScreen({
+    super.key,
+    this.userData,
+  });
 
   @override
   State<AgentProfileScreen> createState() => _AgentProfileScreenState();
@@ -17,6 +25,7 @@ class AgentProfileScreen extends StatefulWidget {
 class _AgentProfileScreenState extends State<AgentProfileScreen> {
   bool _whatsappAlertsEnabled = true;
   bool _biometricLoginEnabled = false;
+  File? _agencyLogoFile;
 
   @override
   Widget build(BuildContext context) {
@@ -149,31 +158,44 @@ class _AgentProfileScreenState extends State<AgentProfileScreen> {
           Row(
             children: [
               // Agency Avatar Circle
-              Container(
-                width: 62,
-                height: 62,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF064E3B), Color(0xFF047857)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  shape: BoxShape.circle,
-                  border:
-                      Border.all(color: const Color(0xFFD4AF37), width: 1.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF064E3B).withOpacity(0.30),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+              InkWell(
+                onTap: () => _showAgentLogoOptions(context),
+                borderRadius: BorderRadius.circular(31),
+                child: Container(
+                  width: 62,
+                  height: 62,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF064E3B), Color(0xFF047857)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                  ],
-                ),
-                child: const Center(
-                  child: HugeIcon(
-                    icon: HugeIcons.strokeRoundedBriefcase01,
-                    color: Color(0xFFD4AF37),
-                    size: 28.0,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF064E3B).withOpacity(0.30),
+                        blurRadius: 8,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(31),
+                    child: _agencyLogoFile != null
+                        ? Image.file(
+                            _agencyLogoFile!,
+                            fit: BoxFit.cover,
+                            width: 62,
+                            height: 62,
+                          )
+                        : const Center(
+                            child: HugeIcon(
+                              icon: HugeIcons.strokeRoundedBriefcase01,
+                              color: Color(0xFFD4AF37),
+                              size: 28.0,
+                            ),
+                          ),
                   ),
                 ),
               ),
@@ -183,40 +205,45 @@ class _AgentProfileScreenState extends State<AgentProfileScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      children: const [
+                      children: [
                         Flexible(
                           child: Text(
-                            'Al-Hidayah Travels',
-                            style: TextStyle(
+                            widget.userData?['agency_name'] ??
+                                'Al-Hidayah Travels & Tours',
+                            style: const TextStyle(
                               color: Color(0xFF173B2B),
-                              fontSize: 17,
+                              fontSize: 16.5,
                               fontWeight: FontWeight.bold,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        SizedBox(width: 4),
-                        Icon(Icons.verified_rounded,
+                        const SizedBox(width: 4),
+                        const Icon(Icons.verified_rounded,
                             color: Color(0xFF16A34A), size: 18),
                       ],
                     ),
                     const SizedBox(height: 2),
-                    const Text(
-                      'IATA & Ministry Lic: UM-884920',
-                      style: TextStyle(
+                    Text(
+                      'Admin: ${widget.userData?['full_name'] ?? 'Al-Hidayah Admin'} • ${widget.userData?['mobile_or_email'] ?? '+91 91234 56789'}',
+                      style: const TextStyle(
                         color: Color(0xFFB45309),
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
                     const Text(
-                      'Head Office: Abids, Hyderabad, TS',
+                      'IATA & Ministry Lic: UM-884920 • Head Office: Hyderabad, TS',
                       style: TextStyle(
                         color: Color(0xFF64756A),
-                        fontSize: 11,
+                        fontSize: 10.5,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -595,6 +622,127 @@ class _AgentProfileScreenState extends State<AgentProfileScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Future<void> _pickAgentLogo(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(
+        source: source,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 85,
+      );
+
+      if (pickedFile != null && mounted) {
+        final imageFile = File(pickedFile.path);
+        setState(() {
+          _agencyLogoFile = imageFile;
+        });
+        globalProfileImageNotifier.value = imageFile;
+
+        // Upload agency logo to backend server /assets/profiles/
+        final uploadedUrl = await ApiService.uploadProfileAvatar(imageFile);
+
+        if (mounted) {
+          final msg = (uploadedUrl != null && uploadedUrl.isNotEmpty)
+              ? '🎉 Agency logo uploaded & saved to server!'
+              : '🎉 Agency logo updated locally!';
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFF064E3B),
+              duration: const Duration(seconds: 3),
+              content: Text(msg),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFDC2626),
+            content: Text('Failed to pick photo: $e'),
+          ),
+        );
+      }
+    }
+  }
+
+  void _showAgentLogoOptions(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (modalContext) {
+        return Material(
+          color: Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          child: Container(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: const [
+                        Icon(Icons.camera_enhance_rounded,
+                            color: Color(0xFF064E3B), size: 22),
+                        SizedBox(width: 8),
+                        Text(
+                          'Update Agency Logo',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF064E3B),
+                          ),
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded,
+                          color: Color(0xFF6B7280), size: 20),
+                      onPressed: () => Navigator.pop(modalContext),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                ListTile(
+                  leading: const Icon(Icons.camera_alt_rounded,
+                      color: Color(0xFF064E3B)),
+                  title: const Text('Capture via Camera',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  subtitle: const Text('Take a photo using camera',
+                      style: TextStyle(fontSize: 11.5)),
+                  onTap: () {
+                    Navigator.pop(modalContext);
+                    _pickAgentLogo(ImageSource.camera);
+                  },
+                ),
+                const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                ListTile(
+                  leading: const Icon(Icons.photo_library_rounded,
+                      color: Color(0xFF064E3B)),
+                  title: const Text('Upload from Gallery',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  subtitle: const Text('Choose logo from device storage',
+                      style: TextStyle(fontSize: 11.5)),
+                  onTap: () {
+                    Navigator.pop(modalContext);
+                    _pickAgentLogo(ImageSource.gallery);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

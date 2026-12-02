@@ -1,6 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import 'crescent_mosque_logo.dart';
+
+// Global ValueNotifier to dynamically update top-right profile avatar across the app
+final ValueNotifier<File?> globalProfileImageNotifier = ValueNotifier<File?>(null);
 
 class UmrahAppBar extends StatelessWidget implements PreferredSizeWidget {
   final String currentLocation;
@@ -8,6 +12,8 @@ class UmrahAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onNotificationTap;
   final int notificationCount;
   final bool isAgentMode;
+  final File? profileImageFile;
+  final String? profileImageUrl;
 
   const UmrahAppBar({
     super.key,
@@ -16,122 +22,149 @@ class UmrahAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onNotificationTap,
     this.notificationCount = 3,
     this.isAgentMode = false,
+    this.profileImageFile,
+    this.profileImageUrl,
   });
 
   @override
-  Size get preferredSize => const Size.fromHeight(74);
+  Size get preferredSize => const Size.fromHeight(62);
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: AppColors.primary, // Deep Emerald (#064E3B)
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(22)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.20),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+      decoration: const BoxDecoration(
+        color: Color(0xFFFAF7F2), // Warm Cream Ivory Background
       ),
       padding: EdgeInsets.only(
-        top: MediaQuery.of(context).padding.top + 6,
-        bottom: 12,
-        left: 16,
-        right: 16,
+        top: MediaQuery.of(context).padding.top + 4,
+        bottom: 8,
+        left: 12,
+        right: 12,
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // Left: Crescent Mosque Logo + App Title
-          Expanded(
-            child: Row(
-              children: [
-                const CrescentMosqueLogo(size: 44),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isAgentMode ? 'UmrahaGo Partner' : 'UmrahaGo',
-                        style: const TextStyle(
-                          color: AppColors.royalGold, // Royal Gold (#D4AF37)
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          height: 1.1,
-                          letterSpacing: 0.3,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isAgentMode
-                            ? 'Travel Partner Portal'
-                            : 'Sacred Journey Platform',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
+          // Left: Hamburger Menu Icon ≡ in Soft Gold Circle
+          InkWell(
+            onTap: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  backgroundColor: AppColors.primary,
+                  content: Text('Menu Opened'),
                 ),
-              ],
+              );
+            },
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFFE8DCCB)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 4,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.menu_rounded,
+                color: Color(0xFF064E3B),
+                size: 20,
+              ),
             ),
           ),
 
-          const SizedBox(width: 12),
-
-          // Right: Active Profile Avatar (Notification bell removed as requested)
-          Column(
+          // Center: Logo & Dual-Tone Brand Name
+          Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: AppColors.royalGold,
-                    width: 2,
-                  ),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(19),
-                  child: Image.network(
-                    'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=200',
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Container(
-                      color: const Color(0xFF1E293B),
-                      child: const Icon(Icons.person,
-                          color: Colors.white, size: 20),
+              const CrescentMosqueLogo(size: 34),
+              const SizedBox(width: 6),
+              RichText(
+                text: TextSpan(
+                  children: [
+                    TextSpan(
+                      text: isAgentMode ? 'UmrahaGO ' : 'Umraha',
+                      style: const TextStyle(
+                        color: Color(0xFF064E3B), // Deep Royal Emerald
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.3,
+                      ),
                     ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: AppColors.success,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Text(
-                  'Active',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 7.5,
-                    fontWeight: FontWeight.bold,
-                  ),
+                    TextSpan(
+                      text: isAgentMode ? 'Agent' : 'GO',
+                      style: const TextStyle(
+                        color: Color(0xFFB45309), // Warm Metallic Gold
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
+          ),
+
+          // Right: Bell Notification Icon in Soft Gold Circle with Red Badge Count
+          InkWell(
+            onTap: onNotificationTap,
+            borderRadius: BorderRadius.circular(20),
+            child: Stack(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFFE8DCCB)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.03),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.notifications_none_rounded,
+                    color: Color(0xFF064E3B),
+                    size: 20,
+                  ),
+                ),
+                if (notificationCount > 0)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: Container(
+                      padding: const EdgeInsets.all(3.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDC2626),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 15,
+                        minHeight: 15,
+                      ),
+                      child: Text(
+                        '$notificationCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ],
       ),

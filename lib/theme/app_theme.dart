@@ -11,11 +11,11 @@ class AppColors {
   static const Color accent = Color(0xFFC5A253);        // Champagne Gold (#C5A253)
   static const Color royalGold = Color(0xFFD4AF37);     // Royal Gold (#D4AF37)
 
-  // Clean White Background & Surfaces (Replaced Cream with White)
-  static const Color background = Color(0xFFFAFAFA);    // Clean White Background (#FAFAFA)
+  // Warm Creamy Ivory Background & Surfaces
+  static const Color background = Color(0xFFFAF7F2);    // Warm Creamy Ivory (#FAF7F2)
   static const Color surface = Color(0xFFFFFFFF);       // White Surface (#FFFFFF)
-  static const Color softGreen = Color(0xFFD1E7D5);     // Mint Soft Green (#D1E7D5)
-  static const Color islamicMist = Color(0xFFF4F9F6);   // Soft Light Green Mist
+  static const Color softGreen = Color(0xFFE5D5C5);     // Champagne Gold Accent (#E5D5C5)
+  static const Color islamicMist = Color(0xFFF7F3EC);   // Soft Creamy Mist (#F7F3EC)
   static const Color mutedGreen = Color(0xFF6B8E72);    // Muted Green (#6B8E72)
   static const Color softOlive = Color(0xFFA7C4A0);     // Soft Olive (#A7C4A0)
 

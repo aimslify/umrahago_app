@@ -1,12 +1,20 @@
 import 'package:flutter/material.dart';
+import '../../screens/login_screen.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
+import '../../widgets/three_d_dual_color_button.dart';
 import '../../widgets/umrah_app_bar.dart';
+import 'package_detail_screen.dart';
 
 class WishlistScreen extends StatefulWidget {
   final VoidCallback? onExplorePackagesTap;
+  final bool isGuest;
 
-  const WishlistScreen({super.key, this.onExplorePackagesTap});
+  const WishlistScreen({
+    super.key,
+    this.onExplorePackagesTap,
+    this.isGuest = false,
+  });
 
   @override
   State<WishlistScreen> createState() => _WishlistScreenState();
@@ -159,7 +167,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
             notificationCount: 3,
           ),
 
-          // Body Container with Swipeable PageView
+          // Body Container
           Expanded(
             child: Container(
               width: double.infinity,
@@ -167,105 +175,190 @@ class _WishlistScreenState extends State<WishlistScreen> {
                 color: AppColors.background,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
               ),
-              child: Column(
-                children: [
-                  const SizedBox(height: 12),
+              child: widget.isGuest
+                  ? Padding(
+                      padding: const EdgeInsets.all(20.0),
+                      child: Center(child: _buildGuestWishlistView(context)),
+                    )
+                  : Column(
+                      children: [
+                        const SizedBox(height: 12),
 
-                  // Category Filter Tabs Row (Auto-scrolls when swiping!)
-                  _buildCategoryFilters(),
+                        // Category Filter Tabs Row
+                        _buildCategoryFilters(),
 
-                  const SizedBox(height: 10),
+                        const SizedBox(height: 10),
 
-                  // Swipeable Left-to-Right PageView Content
-                  Expanded(
-                    child: PageView.builder(
-                      controller: _pageController,
-                      itemCount: _wishlistCategories.length,
-                      onPageChanged: (index) {
-                        setState(() {
-                          _currentCategoryIndex = index;
-                        });
-                        _scrollToActiveCategoryChip(index); // Auto-scrolls chip bar!
-                      },
-                      itemBuilder: (context, catIndex) {
-                        final key = (_wishlistCategories[catIndex]['categoryKey'] ?? 'All').toString();
-                        final filteredWishlist = key == 'All'
-                            ? _wishlistItems
-                            : _wishlistItems
-                                .where((item) => (item['category'] ?? '').toString() == key)
-                                .toList();
+                        // Swipeable PageView Content
+                        Expanded(
+                          child: PageView.builder(
+                            controller: _pageController,
+                            itemCount: _wishlistCategories.length,
+                            onPageChanged: (index) {
+                              setState(() {
+                                _currentCategoryIndex = index;
+                              });
+                              _scrollToActiveCategoryChip(index);
+                            },
+                            itemBuilder: (context, index) {
+                              final cat = _wishlistCategories[index];
+                              final key =
+                                  (cat['categoryKey'] ?? 'All').toString();
 
-                        return SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Column(
-                            children: [
-                              if (filteredWishlist.isEmpty)
-                                Container(
-                                  padding: const EdgeInsets.all(24),
-                                  margin: const EdgeInsets.symmetric(vertical: 20),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.surface,
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(color: AppColors.borderLight),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      const Icon(
-                                        Icons.favorite_outline_rounded,
-                                        color: AppColors.textSecondary,
-                                        size: 48,
-                                      ),
-                                      const SizedBox(height: 12),
-                                      const Text(
-                                        'Your Wishlist is Empty',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      const Text(
-                                        'Save your favorite Umrah packages to compare prices and details anytime.',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 14),
-                                      ElevatedButton(
-                                        onPressed: () {
-                                          if (widget.onExplorePackagesTap != null) {
-                                            widget.onExplorePackagesTap!();
-                                          }
-                                        },
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppColors.primary,
-                                          foregroundColor: Colors.white,
-                                        ),
-                                        child: const Text('Explore Packages'),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              else
-                                ...filteredWishlist
-                                    .map((item) => _buildWishlistCard(item)),
+                              final filtered = key == 'All'
+                                  ? _wishlistItems
+                                  : _wishlistItems
+                                      .where((item) =>
+                                          (item['category'] ?? '')
+                                              .toString() ==
+                                          key)
+                                      .toList();
 
-                              const SizedBox(height: 80), // Space for floating nav bar
-                            ],
+                              if (filtered.isEmpty) {
+                                return _buildEmptyWishlistState(
+                                    context, cat['label'].toString());
+                              }
+
+                              return ListView.separated(
+                                physics: const BouncingScrollPhysics(),
+                                padding: const EdgeInsets.fromLTRB(
+                                    16, 4, 16, 90),
+                                itemCount: filtered.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 12),
+                                itemBuilder: (context, idx) {
+                                  final item = filtered[idx];
+                                  return _buildWishlistCard(context, item);
+                                },
+                              );
+                            },
                           ),
-                        );
-                      },
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildGuestWishlistView(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: AppColors.royalGold.withValues(alpha: 0.40),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: const BoxDecoration(
+              color: AppColors.islamicMist,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.favorite_border_rounded,
+              color: AppColors.primary,
+              size: 38,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Save Your Favorite Packages',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Log in or register your pilgrim account to bookmark Umrah packages and sync your wishlist across all devices.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 20),
+          ThreeDDualColorButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => const LoginScreen(),
+                ),
+              );
+            },
+            text: 'Log In to Sync Wishlist',
+            icon: Icons.login_rounded,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyWishlistState(BuildContext context, String categoryLabel) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(
+              Icons.favorite_outline_rounded,
+              color: AppColors.textSecondary,
+              size: 48,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'No $categoryLabel Saved',
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Save your favorite Umrah packages to compare prices and details anytime.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton(
+              onPressed: () {
+                if (widget.onExplorePackagesTap != null) {
+                  widget.onExplorePackagesTap!();
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Explore Packages'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -343,17 +436,19 @@ class _WishlistScreenState extends State<WishlistScreen> {
   }
 
   // Individual Wishlist Card Widget
-  Widget _buildWishlistCard(Map<String, dynamic> item) {
+  Widget _buildWishlistCard(BuildContext context, Map<String, dynamic> item) {
     final badgeBg = item['badgeBg'] as Color? ?? AppColors.primary;
     final itemId = (item['id'] ?? '').toString();
     final itemTitle = (item['title'] ?? '').toString();
 
     return AnimatedTouchCard(
       onTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.primary,
-            content: Text('Selected $itemTitle'),
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => PackageDetailScreen(
+              packageItem: item,
+              isGuest: widget.isGuest,
+            ),
           ),
         );
       },

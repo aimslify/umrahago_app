@@ -5,6 +5,7 @@ import '../agent/screens/agent_analytics_screen.dart';
 import '../agent/screens/agent_dashboard_screen.dart';
 import '../agent/screens/agent_packages_screen.dart';
 import '../agent/screens/agent_profile_screen.dart';
+import '../agent/screens/agent_bookings_screen.dart';
 import '../models/user_role.dart';
 import '../pilgrim/screens/ai_assistant_screen.dart';
 import '../pilgrim/screens/bookings_screen.dart';
@@ -18,10 +19,12 @@ import '../widgets/package_ai_bot_sheet.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   final UserRole initialRole;
+  final Map<String, dynamic>? userData;
 
   const MainNavigationScreen({
     super.key,
     this.initialRole = UserRole.pilgrimUser,
+    this.userData,
   });
 
   @override
@@ -160,18 +163,27 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   List<Widget> _getPilgrimPages() {
+    final isGuest =
+        widget.userData?['is_guest'] == true || widget.userData == null;
+
     return [
       HomeScreen(
+        userData: widget.userData,
         onViewAllPackagesTap: () => setState(() => _currentIndex = 1),
       ),
       PackagesScreen(
+        userData: widget.userData,
         onBackTap: () => setState(() => _currentIndex = 0),
       ),
-      const BookingsScreen(),
+      BookingsScreen(
+        isGuest: isGuest,
+      ),
       WishlistScreen(
         onExplorePackagesTap: () => setState(() => _currentIndex = 1),
+        isGuest: isGuest,
       ),
       ProfileScreen(
+        userData: widget.userData,
         onViewAllBookingsTap: () => setState(() => _currentIndex = 2),
         currentRole: _currentRole,
         onSwitchRole: _switchUserRole,
@@ -182,11 +194,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   List<Widget> _getAgentPages() {
     return [
       AgentDashboardScreen(
+        userData: widget.userData,
         onSwitchToPilgrimMode: () => _switchUserRole(UserRole.pilgrimUser),
       ),
-      const AgentPackagesScreen(),
+      AgentPackagesScreen(
+        userData: widget.userData,
+      ),
       const AgentAnalyticsScreen(),
-      const AgentProfileScreen(),
+      AgentProfileScreen(
+        userData: widget.userData,
+      ),
     ];
   }
 
@@ -475,7 +492,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isAgent ? 'UmrahaGo Partner' : 'UmrahaGo',
+                          isAgent ? 'UmrahaGo Agent' : 'UmrahaGo',
                           style: const TextStyle(
                             color: AppColors.royalGold,
                             fontSize: 20,

@@ -3,17 +3,26 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
 import '../../widgets/feature_card.dart';
 import '../../widgets/kaaba_background_painter.dart';
+import '../../widgets/shimmer_loading.dart';
 import '../../widgets/umrah_app_bar.dart';
 import 'package_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final VoidCallback? onViewAllPackagesTap;
+  final bool isGuest;
+  final Map<String, dynamic>? userData;
 
-  const HomeScreen({super.key, this.onViewAllPackagesTap});
+  const HomeScreen({
+    super.key,
+    this.onViewAllPackagesTap,
+    this.isGuest = false,
+    this.userData,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -65,64 +74,132 @@ class _HomeScreenState extends State<HomeScreen> {
     },
   ];
 
-  final List<Map<String, dynamic>> _featuredPackages = [
-    {
-      'title': 'Standard Umrah Package',
-      'category': 'Standard',
-      'badgeText': 'STANDARD',
-      'badgeBgColor': const Color(0xFFE86A17),
-      'location': 'Makkah • Madinah',
-      'makkahNights': '4 Nights\nMakkah',
-      'madinahNights': '4 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹54,500',
-      'availableSeatsCount': '10',
-      'imageAsset': 'assets/images/makka.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-    },
-    {
-      'title': 'Economy Umrah Package',
-      'category': 'Economy',
-      'badgeText': 'ECONOMY',
-      'badgeBgColor': AppColors.secondary,
-      'location': 'Makkah • Madinah',
-      'makkahNights': '3 Nights\nMakkah',
-      'madinahNights': '3 Nights\nMadinah',
-      'transport': 'Shared\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹48,999',
-      'availableSeatsCount': '15',
-      'imageAsset': 'assets/images/madina.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1564769625905-50e93615e769?q=80&w=600',
-    },
-    {
-      'title': 'Premium Umrah Package',
-      'category': 'Premium',
-      'badgeText': 'PREMIUM',
-      'badgeBgColor': AppColors.primary,
-      'location': 'Makkah • Madinah',
-      'makkahNights': '5 Nights\nMakkah',
-      'madinahNights': '5 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹1,19,999',
-      'availableSeatsCount': '8',
-      'imageAsset': 'assets/images/ghouse.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?q=80&w=600',
-    },
-  ];
+  String _searchQuery = '';
+  bool _isLoadingLivePackages = true;
+  List<Map<String, dynamic>> _liveApiPackages = [];
 
   @override
   void initState() {
     super.initState();
     _startCarouselTimer();
+    _initLoggedInUserCity();
+    _loadLiveFeaturedPackages();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _checkAndPromptThreeOptionPermission();
+      if (widget.userData == null || widget.userData?['is_guest'] == true) {
+        _checkAndPromptThreeOptionPermission();
+      }
     });
+  }
+
+  Future<void> _loadLiveFeaturedPackages() async {
+    if (!mounted) return;
+    setState(() => _isLoadingLivePackages = true);
+
+    final String? cityFilter =
+        _extractedCityName.isNotEmpty ? _extractedCityName : null;
+
+    final rawList = await ApiService.fetchPackages(
+      departureCity: cityFilter,
+      category: _selectedFeaturedCategory == 'All'
+          ? null
+          : _selectedFeaturedCategory,
+    );
+
+    if (mounted) {
+      setState(() {
+        if (rawList.isNotEmpty) {
+          _liveApiPackages =
+              rawList.map((item) => _normalizeBackendPackage(item)).toList();
+        } else {
+          _liveApiPackages = [];
+        }
+        _isLoadingLivePackages = false;
+      });
+    }
+  }
+
+  Map<String, dynamic> _normalizeBackendPackage(dynamic rawItem) {
+    if (rawItem is! Map) return {};
+    final map = Map<String, dynamic>.from(rawItem);
+
+    final rawPrice = map['price'];
+    String formattedPrice = '₹49,999';
+    if (rawPrice != null) {
+      if (rawPrice is num) {
+        formattedPrice =
+            '₹${rawPrice.toInt().toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]},')}';
+      } else {
+        formattedPrice = rawPrice.toString().startsWith('₹')
+            ? rawPrice.toString()
+            : '₹${rawPrice.toString()}';
+      }
+    }
+
+    final cat = (map['category'] ?? 'Standard').toString();
+    Color badgeColor = AppColors.primary;
+    if (cat.contains('Economy')) {
+      badgeColor = AppColors.secondary;
+    } else if (cat.contains('Standard')) {
+      badgeColor = const Color(0xFFE86A17);
+    } else if (cat.contains('Deluxe')) {
+      badgeColor = const Color(0xFF581C87);
+    }
+
+    return {
+      'id': map['id'] ?? map['package_id'] ?? 1,
+      'title': (map['title'] ?? 'Umrah Package').toString(),
+      'category': cat,
+      'badgeText':
+          (map['badge_text'] ?? map['badgeText'] ?? cat.toUpperCase())
+              .toString(),
+      'badgeBgColor': badgeColor,
+      'location': 'Makkah • Madinah',
+      'departureCity':
+          (map['departure_city'] ?? map['departureCity'] ?? 'Mumbai')
+              .toString(),
+      'departureState':
+          (map['departure_state'] ?? map['departureState'] ?? 'Maharashtra')
+              .toString(),
+      'availableSeatsCount': (map['available_seats'] ??
+              map['availableSeatsCount'] ??
+              '10')
+          .toString(),
+      'makkahNights': (map['makkah_nights'] ??
+              map['makkahNights'] ??
+              '4 Nights\nMakkah')
+          .toString(),
+      'madinahNights': (map['madinah_nights'] ??
+              map['madinahNights'] ??
+              '4 Nights\nMadinah')
+          .toString(),
+      'transport': (map['transport_type'] ??
+              map['transport'] ??
+              'Private\nTransport')
+          .toString(),
+      'meals': (map['meals_plan'] ?? map['meals'] ?? 'Meals\nIncluded')
+          .toString(),
+      'price': formattedPrice,
+      'imageUrl': ApiService.getImageUrl(
+          (map['cover_image_url'] ?? map['imageUrl'])?.toString()),
+    };
+  }
+
+  void _initLoggedInUserCity() {
+    if (widget.userData != null && widget.userData?['is_guest'] != true) {
+      final cityVal = (widget.userData?['city'] ??
+              widget.userData?['departure_city'] ??
+              widget.userData?['cityVal'] ??
+              '')
+          .toString()
+          .trim();
+      final stateVal = (widget.userData?['state'] ?? '').toString().trim();
+
+      if (cityVal.isNotEmpty && stateVal.isNotEmpty) {
+        _currentLocation = '$cityVal, $stateVal';
+      } else if (cityVal.isNotEmpty) {
+        _currentLocation = cityVal;
+      }
+    }
   }
 
   // Check Permission State on App Startup
@@ -130,18 +207,146 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       LocationPermission permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
-        _showThreeOptionLocationPermissionDialog();
+        _showFindCityDealsIntroModal();
       } else if (permission == LocationPermission.whileInUse ||
           permission == LocationPermission.always) {
         await _requestAndFetchNativeLocation();
       }
     } catch (_) {
-      _showThreeOptionLocationPermissionDialog();
+      _showFindCityDealsIntroModal();
     }
   }
 
-  // Display Custom 3-Option Location Permission Dialog
-  void _showThreeOptionLocationPermissionDialog() {
+  // Step 1: "Find City Departure Deals" Introductory Modal
+  void _showFindCityDealsIntroModal() {
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      isDismissible: false,
+      enableDrag: false,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Icon Badge
+              Container(
+                width: 64,
+                height: 64,
+                decoration: const BoxDecoration(
+                  color: AppColors.islamicMist,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.flight_takeoff_rounded,
+                  color: AppColors.primary,
+                  size: 32,
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Title
+              const Text(
+                'Find City Departure Deals',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+
+              // Description
+              const Text(
+                'UmrahaGo detects Umrah group flight departures and localized package deals available near your city.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              // Primary Action: Continue to Location Consent
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _showStreamlinedLocationConsentDialog();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    elevation: 2,
+                  ),
+                  child: const Text(
+                    'Set Location Preferences',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 10),
+
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _showManualCitySelectionModal();
+                    },
+                    icon: const Icon(Icons.location_city_rounded,
+                        size: 16, color: AppColors.primary),
+                    label: const Text(
+                      'Select City Manually',
+                      style: TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      setState(() => _currentLocation = 'All India Deals');
+                    },
+                    child: const Text(
+                      'Skip for Now',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // Step 2: Streamlined 3-Button Permission Dialog (Allow Now, Allow Always, Never)
+  void _showStreamlinedLocationConsentDialog() {
     if (!mounted) return;
 
     showDialog(
@@ -159,10 +364,9 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Icon Sphere
                 Container(
-                  width: 60,
-                  height: 60,
+                  width: 54,
+                  height: 54,
                   decoration: const BoxDecoration(
                     color: AppColors.islamicMist,
                     shape: BoxShape.circle,
@@ -170,14 +374,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: const Icon(
                     Icons.location_on_rounded,
                     color: AppColors.primary,
-                    size: 32,
+                    size: 28,
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
 
-                // Title
                 const Text(
-                  'Location Permission',
+                  'Location Consent',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 18,
@@ -186,9 +389,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 6),
 
-                // Description
                 const Text(
-                  'Choose how UmrahaGo accesses your location to display departure packages & guides near your city.',
+                  'Choose permission duration to find flight deals near your city.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppColors.textSecondary,
@@ -196,9 +398,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     height: 1.35,
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
 
-                // Option 1: While Using the App
+                // Button 1: Allow Now
                 SizedBox(
                   width: double.infinity,
                   height: 44,
@@ -207,11 +409,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       Navigator.pop(context);
                       await _requestAndFetchNativeLocation();
                     },
-                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                    icon: const Icon(Icons.timer_outlined, size: 18),
                     label: const Text(
-                      'While Using the App',
+                      'Allow Now',
                       style: TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 14,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -227,7 +429,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 const SizedBox(height: 8),
 
-                // Option 2: Only This Time
+                // Button 2: Allow Always
                 SizedBox(
                   width: double.infinity,
                   height: 44,
@@ -236,17 +438,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       Navigator.pop(context);
                       await _requestAndFetchNativeLocation();
                     },
-                    icon: const Icon(Icons.timer_outlined, size: 18),
+                    icon: const Icon(Icons.check_circle_outline, size: 18),
                     label: const Text(
-                      'Only This Time',
+                      'Allow Always',
                       style: TextStyle(
                         color: AppColors.primary,
-                        fontSize: 13.5,
+                        fontSize: 14,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AppColors.primary, width: 1.2),
+                      side: const BorderSide(
+                          color: AppColors.primary, width: 1.2),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -254,20 +457,21 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
 
-                // Option 3: Don't Allow
+                // Button 3: Never
                 SizedBox(
                   width: double.infinity,
-                  height: 40,
+                  height: 38,
                   child: TextButton.icon(
                     onPressed: () {
                       Navigator.pop(context);
-                      setState(() => _currentLocation = 'Bengaluru, India');
+                      setState(() => _currentLocation = 'All India Deals');
                     },
-                    icon: const Icon(Icons.block_rounded, size: 16, color: AppColors.textSecondary),
+                    icon: const Icon(Icons.close_rounded,
+                        size: 16, color: AppColors.textSecondary),
                     label: const Text(
-                      "Don't Allow",
+                      'Never',
                       style: TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 13,
@@ -278,6 +482,84 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
             ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showManualCitySelectionModal() {
+    final cities = [
+      'Mumbai, Maharashtra',
+      'New Delhi, Delhi',
+      'Hyderabad, Telangana',
+      'Bengaluru, Karnataka',
+      'Chennai, Tamil Nadu',
+      'Kolkata, West Bengal',
+      'Lucknow, Uttar Pradesh',
+      'Ahmedabad, Gujarat',
+      'Srinagar, Jammu & Kashmir',
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) {
+        return Container(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Select Departure City',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: cities.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final city = cities[index];
+                    return ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.flight_takeoff_rounded,
+                          color: AppColors.primary, size: 20),
+                      title: Text(
+                        city,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      onTap: () {
+                        setState(() => _currentLocation = city);
+                        Navigator.pop(context);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         );
       },
@@ -404,30 +686,180 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // 2. Hero Banner Carousel (#064E3B)
-                  _buildBannerCarousel(screenWidth),
+                  // Hero Section & All-in-One Floating Search Card (Screenshot Alignment)
+                  _buildScreenshotHeroSection(screenWidth),
 
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 20),
 
-                  // 3. Clean Flat Quick Action Cards (E-Visa, Ziyarat, Family, Umrah)
+                  // Clean Quick Action Cards
                   _buildPastelQuickActionBubbles(context),
 
                   const SizedBox(height: 20),
 
-                  // 4. Featured Packages Header & Filters
+                  // Popular Packages Grid & Filters
                   _buildFeaturedPackagesSection(context, screenWidth),
 
                   const SizedBox(height: 20),
 
-                  // 5. Today's Reminder / Why Choose Section
+                  // Today's Reminder / Why Choose Section
                   _buildWhyChooseSection(),
 
-                  const SizedBox(height: 80), // Breathable bottom space for floating nav bar
+                  const SizedBox(height: 80), // Breathable bottom space
                 ],
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // SCREENSHOT ALIGNED HERO SECTION (HERO CAROUSEL CARD)
+  Widget _buildScreenshotHeroSection(double screenWidth) {
+    return Container(
+      width: double.infinity,
+      height: 250,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.22),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: Stack(
+          children: [
+            PageView.builder(
+              controller: _bannerController,
+              itemCount: _bannerData.length,
+              onPageChanged: (index) {
+                setState(() {
+                  _currentBannerIndex = index;
+                });
+              },
+              itemBuilder: (context, index) {
+                final item = _bannerData[index];
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.asset(
+                      item['imageAsset']!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        color: AppColors.primary,
+                        child: CustomPaint(painter: KaabaBackgroundPainter()),
+                      ),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            AppColors.primary.withValues(alpha: 0.94),
+                            AppColors.primary.withValues(alpha: 0.60),
+                            Colors.black.withValues(alpha: 0.25),
+                          ],
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(22),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            item['title1'] != null && item['title1']!.isNotEmpty
+                                ? '${item['title1']}\nBest Umrah\nPackages'
+                                : 'Discover the\nBest Umrah\nPackages',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 25,
+                              fontWeight: FontWeight.bold,
+                              height: 1.15,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            item['subtitle'] ?? 'Travel with Trusted Agents',
+                            style: const TextStyle(
+                              color: AppColors.softGreen,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          // Floating Offer Pill & Circular Golden Arrow
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF0A5)
+                                      .withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(20),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.10),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: const [
+                                    Text(
+                                      'Special Offer  ',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.textSecondary,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                    Text(
+                                      'Up to 20% OFF',
+                                      style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: AppColors.textPrimary,
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Spacer(),
+                              // Golden Circular Arrow Button
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.royalGold,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  color: Color(0xFF041A13),
+                                  size: 20,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -701,10 +1133,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildPastelQuickActionBubbles(BuildContext context) {
     final actions = [
       {
-        'title': 'E-Visa Status',
-        'icon': Icons.fact_check_rounded,
-        'bgColor': const Color(0xFFE8F5E9),     // Soft Mint Green Tint
-        'accentColor': AppColors.primary,       // Deep Emerald (#064E3B)
+        'title': 'Offers',
+        'icon': Icons.card_giftcard_rounded,
+        'bgColor': const Color(0xFFFEF3C7),     // Soft Gold Tint
+        'accentColor': const Color(0xFFB45309), // Royal Amber Gold
       },
       {
         'title': 'Ziyarat Guide',
@@ -804,14 +1236,203 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  String get _extractedCityName {
+    if (_currentLocation == 'All India Deals' ||
+        _currentLocation == 'Locating...' ||
+        _currentLocation.trim().isEmpty) {
+      return '';
+    }
+    return _currentLocation.split(',').first.trim();
+  }
+
+  List<Map<String, dynamic>> _getFilteredFeaturedPackages() {
+    final city = _extractedCityName.toLowerCase();
+
+    return _liveApiPackages.where((p) {
+      final categoryMatches = _selectedFeaturedCategory == 'All' ||
+          (p['category'] ?? '').toString() == _selectedFeaturedCategory;
+      if (!categoryMatches) return false;
+
+      if (city.isEmpty) return true;
+      final pCity = (p['departureCity'] ?? p['departure_city'] ?? '')
+          .toString()
+          .toLowerCase();
+      return pCity.contains(city) || city.contains(pCity);
+    }).toList();
+  }
+
+  Widget _buildServerOfflineCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFFCA5A5), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.red.withValues(alpha: 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 58,
+            height: 58,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFEF2F2),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.cloud_off_rounded,
+              color: Color(0xFFDC2626),
+              size: 28,
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Connecting to UmrahaGo Server',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            ApiService.lastError.isNotEmpty
+                ? ApiService.lastError
+                : 'Ensure Python Flask API (port 5000) & MySQL database are running.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
+            onPressed: _loadLiveFeaturedPackages,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Retry Server Connection'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoCityPackagesEmptyState() {
+    final cityLabel =
+        _extractedCityName.isNotEmpty ? _extractedCityName : 'Your City';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.softGreen, width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 58,
+            height: 58,
+            decoration: const BoxDecoration(
+              color: AppColors.islamicMist,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.flight_takeoff_rounded,
+              color: AppColors.primary,
+              size: 28,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'No Packages Found for $cityLabel',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'We currently don\'t have direct Umrah packages departing from $cityLabel. You can select a nearby airport or view All India packages.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12.5,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: OutlinedButton.icon(
+                    onPressed: _showManualCitySelectionModal,
+                    icon: const Icon(Icons.location_city_rounded, size: 16),
+                    label: const Text('Change City'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.primary,
+                      side: const BorderSide(color: AppColors.primary),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      setState(() => _currentLocation = 'All India Deals');
+                      _loadLiveFeaturedPackages();
+                    },
+                    icon: const Icon(Icons.public_rounded, size: 16),
+                    label: const Text('View All Deals'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   // FEATURED PACKAGES SECTION
   Widget _buildFeaturedPackagesSection(
       BuildContext context, double screenWidth) {
-    final filtered = _selectedFeaturedCategory == 'All'
-        ? _featuredPackages
-        : _featuredPackages
-            .where((p) => p['category'] == _selectedFeaturedCategory)
-            .toList();
+    final filtered = _getFilteredFeaturedPackages();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -883,6 +1504,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     setState(() {
                       _selectedFeaturedCategory = cat;
                     });
+                    _loadLiveFeaturedPackages();
                   },
                   borderRadius: BorderRadius.circular(18),
                   child: AnimatedContainer(
@@ -927,9 +1549,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 14),
 
-        // Package Cards List
-        ...filtered
-            .map((item) => _buildFeaturedPackageCard(context, item, screenWidth)),
+        // Package Cards List (100% Pure Live Server API Data)
+        if (_isLoadingLivePackages) ...[
+          const PackageCardShimmer(),
+          const PackageCardShimmer(),
+          const PackageCardShimmer(),
+        ] else if (filtered.isEmpty) ...[
+          if (ApiService.lastError.contains('Cannot reach') ||
+              ApiService.lastError.contains('HTTP'))
+            _buildServerOfflineCard()
+          else
+            _buildNoCityPackagesEmptyState()
+        ] else
+          ...filtered.map((item) =>
+              _buildFeaturedPackageCard(context, item, screenWidth)),
       ],
     );
   }
@@ -943,7 +1576,10 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: () {
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (context) => PackageDetailScreen(packageItem: item),
+            builder: (context) => PackageDetailScreen(
+              packageItem: item,
+              isGuest: widget.isGuest,
+            ),
           ),
         );
       },

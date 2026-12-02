@@ -1,21 +1,47 @@
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
+import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
+import '../../widgets/shimmer_loading.dart';
 import '../../widgets/umrah_app_bar.dart';
 import 'create_package_screen.dart';
 
 class AgentPackagesScreen extends StatefulWidget {
-  const AgentPackagesScreen({super.key});
+  final Map<String, dynamic>? userData;
+
+  const AgentPackagesScreen({super.key, this.userData});
 
   @override
   State<AgentPackagesScreen> createState() => _AgentPackagesScreenState();
 }
 
 class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
-  String _selectedFilter = 'All (12)';
+  String _selectedFilter = 'All';
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
+
+  bool _isLoading = true;
+  List<dynamic> _agentDbPackages = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAgentPackages();
+  }
+
+  Future<void> _loadAgentPackages() async {
+    setState(() => _isLoading = true);
+    final agencyId =
+        int.tryParse(widget.userData?['agency_id']?.toString() ?? '1') ?? 1;
+    final livePkgs = await ApiService.fetchPackages(agencyId: agencyId);
+    if (mounted) {
+      setState(() {
+        _agentDbPackages = livePkgs;
+        _isLoading = false;
+      });
+    }
+  }
 
   final List<Map<String, dynamic>> _agentPackagesList = [
     {
@@ -93,7 +119,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
   void _showCreatePackageModal(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => const CreatePackageScreen(),
+        builder: (context) => CreatePackageScreen(userData: widget.userData),
       ),
     );
   }
@@ -102,15 +128,22 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
   Widget build(BuildContext context) {
     final double screenWidth = MediaQuery.of(context).size.width;
 
-    final filteredPackages = _agentPackagesList.where((p) {
-      final matchesFilter = _selectedFilter == 'All (12)' ||
-          (_selectedFilter.startsWith('Active') && p['status'] == 'Active') ||
-          (_selectedFilter.startsWith('Draft') && p['status'] == 'Draft') ||
-          (_selectedFilter.startsWith('Expired') && p['status'] == 'Expired');
+    final activeList =
+        _agentDbPackages.isNotEmpty ? _agentDbPackages : _agentPackagesList;
+
+    final filteredPackages = activeList.where((p) {
+      final status = (p['status'] ?? 'Active').toString();
+      final matchesFilter = _selectedFilter == 'All' ||
+          _selectedFilter == 'All (12)' ||
+          (_selectedFilter.startsWith('Active') && status == 'Active') ||
+          (_selectedFilter.startsWith('Draft') && status == 'Draft') ||
+          (_selectedFilter.startsWith('Expired') && status == 'Expired');
 
       final title = (p['title'] ?? '').toString().toLowerCase();
-      final city = (p['departureCity'] ?? '').toString().toLowerCase();
-      final state = (p['departureState'] ?? '').toString().toLowerCase();
+      final city =
+          (p['departure_city'] ?? p['departureCity'] ?? '').toString().toLowerCase();
+      final state =
+          (p['departure_state'] ?? p['departureState'] ?? '').toString().toLowerCase();
 
       final matchesSearch = _searchQuery.isEmpty ||
           title.contains(_searchQuery) ||
@@ -203,7 +236,10 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                     const SizedBox(height: 16),
 
                     // Package Cards List
-                    if (filteredPackages.isEmpty)
+                    if (_isLoading) ...[
+                      const PackageCardShimmer(),
+                      const PackageCardShimmer(),
+                    ] else if (filteredPackages.isEmpty)
                       Container(
                         padding: const EdgeInsets.all(24),
                         margin: const EdgeInsets.symmetric(vertical: 20),
@@ -243,7 +279,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                                 _searchController.clear();
                                 setState(() {
                                   _searchQuery = '';
-                                  _selectedFilter = 'All (12)';
+                                  _selectedFilter = 'All';
                                 });
                               },
                               style: ElevatedButton.styleFrom(
@@ -394,9 +430,24 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
   // Enhanced Agent Package Card with HugeIcons
   Widget _buildEnhancedAgentPackageCard(
       BuildContext context, Map<String, dynamic> item, double screenWidth) {
-    final status = (item['status'] ?? '').toString();
+    final title = (item['title'] ?? 'Umrah Package').toString();
+    final status = (item['status'] ?? 'Active').toString();
     final isDraft = status == 'Draft';
     final isExpired = status == 'Expired';
+
+    final priceRaw = item['price']?.toString() ?? '49999';
+    final priceDisplay =
+        priceRaw.startsWith('₹') ? priceRaw : '₹$priceRaw';
+
+    final cityDisplay = (item['departure_city'] ?? item['departureCity'] ?? 'Mumbai').toString();
+    final durationDisplay = item['duration_days'] != null
+        ? '${item['duration_days']} Days'
+        : (item['duration'] ?? '8 Days').toString();
+
+    final makkahNights = (item['makkah_nights'] ?? item['makkahNights'] ?? '4 Nights').toString();
+    final madinahNights = (item['madinah_nights'] ?? item['madinahNights'] ?? '4 Nights').toString();
+    final rawImageUrl = (item['cover_image_url'] ?? item['imageUrl'] ?? '').toString();
+    final imageUrl = ApiService.getImageUrl(rawImageUrl);
 
     Color badgeBg = const Color(0xFF16A34A);
     Color badgeText = Colors.white;
@@ -415,7 +466,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: AppColors.primary,
-            content: Text('Package Selected: ${item['title']}'),
+            content: Text('Package Selected: $title'),
           ),
         );
       },
@@ -450,17 +501,11 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                         borderRadius: const BorderRadius.only(
                           topLeft: Radius.circular(18),
                         ),
-                        child: Image.asset(
-                          (item['imageAsset'] ?? '').toString(),
+                        child: Image.network(
+                          imageUrl,
                           fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) {
-                            return Image.network(
-                              (item['imageUrl'] ?? '').toString(),
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(color: AppColors.primary),
-                            );
-                          },
+                          errorBuilder: (context, error, stackTrace) =>
+                              Container(color: AppColors.primary),
                         ),
                       ),
 
@@ -504,7 +549,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                       children: [
                         // Title
                         Text(
-                          (item['title'] ?? '').toString(),
+                          title,
                           style: const TextStyle(
                             color: AppColors.textPrimary,
                             fontSize: 14,
@@ -526,7 +571,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                             ),
                             const SizedBox(width: 3),
                             Text(
-                              (item['duration'] ?? '').toString(),
+                              durationDisplay,
                               style: const TextStyle(
                                 color: AppColors.textSecondary,
                                 fontSize: 11,
@@ -542,7 +587,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                             const SizedBox(width: 3),
                             Expanded(
                               child: Text(
-                                '${item['departureCity'] ?? 'Mumbai'}',
+                                cityDisplay,
                                 style: const TextStyle(
                                   color: AppColors.textSecondary,
                                   fontSize: 11,
@@ -562,12 +607,12 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                           children: [
                             _buildGoldenHugeAmenityBox(
                               icon: HugeIcons.strokeRoundedHotel01,
-                              text: (item['makkahNights'] ?? '7 Nights').toString(),
+                              text: makkahNights,
                             ),
                             const SizedBox(width: 4),
                             _buildGoldenHugeAmenityBox(
                               icon: HugeIcons.strokeRoundedMosque01,
-                              text: (item['madinahNights'] ?? '8 Nights').toString(),
+                              text: madinahNights,
                             ),
                             const SizedBox(width: 4),
                             _buildGoldenHugeAmenityBox(
@@ -613,7 +658,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                       ),
                       children: [
                         TextSpan(
-                          text: (item['price'] ?? '').toString(),
+                          text: priceDisplay,
                           style: const TextStyle(
                             color: AppColors.primary,
                             fontSize: 16,

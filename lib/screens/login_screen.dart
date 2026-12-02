@@ -1,9 +1,11 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/user_role.dart';
-import '../widgets/animated_touch_card.dart';
+import '../services/api_service.dart';
 import '../widgets/crescent_mosque_logo.dart';
-import '../widgets/kaaba_background_painter.dart';
+import '../widgets/app_buttons.dart';
+import '../widgets/three_d_dual_color_button.dart';
 import 'main_navigation_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -21,11 +23,668 @@ class _LoginScreenState extends State<LoginScreen>
   bool _isSignUpMode = false;
 
   final _formKey = GlobalKey<FormState>();
-  final _mobileEmailController =
-      TextEditingController(text: '+91 98765 43210');
-  final _passwordController = TextEditingController(text: '123456');
+  final _mobileEmailController = TextEditingController();
+  final _passwordController = TextEditingController();
   final _fullNameController = TextEditingController();
   final _agencyNameController = TextEditingController();
+
+  // Registration Specific Controllers
+  final _firstNameController = TextEditingController();
+  final _lastNameController = TextEditingController();
+  final _mobileController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _cityController = TextEditingController();
+  final _stateController = TextEditingController();
+
+  // Comprehensive Pan India Location Map (Cities, Districts, Taluks & Towns across all 28 States & 8 Union Territories)
+  final Map<String, String> _panIndiaCityStateMap = {
+    // Andhra Pradesh
+    'Visakhapatnam': 'Andhra Pradesh',
+    'Vijayawada': 'Andhra Pradesh',
+    'Guntur': 'Andhra Pradesh',
+    'Nellore (Sri Potti Sriramulu Nellore)': 'Andhra Pradesh',
+    'Kurnool': 'Andhra Pradesh',
+    'Kakinada': 'Andhra Pradesh',
+    'Rajahmundry (Rajamahendravaram)': 'Andhra Pradesh',
+    'Kadapa (YSR Kadapa)': 'Andhra Pradesh',
+    'Tirupati': 'Andhra Pradesh',
+    'Anantapur': 'Andhra Pradesh',
+    'Vizianagaram': 'Andhra Pradesh',
+    'Eluru': 'Andhra Pradesh',
+    'Ongole (Prakasam)': 'Andhra Pradesh',
+    'Nandyal': 'Andhra Pradesh',
+    'Machilipatnam (Krishna)': 'Andhra Pradesh',
+    'Adoni': 'Andhra Pradesh',
+    'Tenali': 'Andhra Pradesh',
+    'Proddatur': 'Andhra Pradesh',
+    'Chittoor': 'Andhra Pradesh',
+    'Hindupur': 'Andhra Pradesh',
+    'Bhimavaram': 'Andhra Pradesh',
+    'Madanapalle': 'Andhra Pradesh',
+    'Guntakal': 'Andhra Pradesh',
+    'Srikakulam': 'Andhra Pradesh',
+    'Dharmavaram': 'Andhra Pradesh',
+    'Gudivada': 'Andhra Pradesh',
+    'Narasaraopet': 'Andhra Pradesh',
+    'Tadipatri': 'Andhra Pradesh',
+    'Tadepalligudem': 'Andhra Pradesh',
+    'Chilakaluripet': 'Andhra Pradesh',
+    'Amalapuram (Konaseema)': 'Andhra Pradesh',
+    'Palnadu': 'Andhra Pradesh',
+
+    // Telangana
+    'Hyderabad': 'Telangana',
+    'Warangal': 'Telangana',
+    'Nizamabad': 'Telangana',
+    'Karimnagar': 'Telangana',
+    'Khammam': 'Telangana',
+    'Ramagundam': 'Telangana',
+    'Mahbubnagar': 'Telangana',
+    'Nalgonda': 'Telangana',
+    'Adilabad': 'Telangana',
+    'Suryapet': 'Telangana',
+    'Siddipet': 'Telangana',
+    'Miryalaguda': 'Telangana',
+    'Jagtial': 'Telangana',
+    'Nirmal': 'Telangana',
+    'Kamareddy': 'Telangana',
+    'Kothagudem (Bhadradri)': 'Telangana',
+    'Bodhan': 'Telangana',
+    'Mancherial': 'Telangana',
+    'Wanaparthy': 'Telangana',
+    'Jangaon': 'Telangana',
+    'Vikarabad': 'Telangana',
+    'Sangareddy': 'Telangana',
+    'Bhongir (Yadadri)': 'Telangana',
+    'Tandur': 'Telangana',
+    'Koratla': 'Telangana',
+    'Gadwal (Jogulamba)': 'Telangana',
+    'Sircilla (Rajanna)': 'Telangana',
+    'Zaheerabad': 'Telangana',
+    'Medak': 'Telangana',
+    'Mahabubabad': 'Telangana',
+
+    // Maharashtra
+    'Mumbai': 'Maharashtra',
+    'Pune': 'Maharashtra',
+    'Nagpur': 'Maharashtra',
+    'Thane': 'Maharashtra',
+    'Pimpri-Chinchwad': 'Maharashtra',
+    'Nashik': 'Maharashtra',
+    'Kalyan-Dombivli': 'Maharashtra',
+    'Vasai-Virar': 'Maharashtra',
+    'Aurangabad (Chhatrapati Sambhajinagar)': 'Maharashtra',
+    'Navi Mumbai': 'Maharashtra',
+    'Solapur': 'Maharashtra',
+    'Mira-Bhayandar': 'Maharashtra',
+    'Bhiwandi': 'Maharashtra',
+    'Amravati': 'Maharashtra',
+    'Nanded': 'Maharashtra',
+    'Kolhapur': 'Maharashtra',
+    'Ulhasnagar': 'Maharashtra',
+    'Sangli-Miraj-Kupwad': 'Maharashtra',
+    'Malegaon': 'Maharashtra',
+    'Jalgaon': 'Maharashtra',
+    'Akola': 'Maharashtra',
+    'Latur': 'Maharashtra',
+    'Dhule': 'Maharashtra',
+    'Ahmednagar (Ahilyanagar)': 'Maharashtra',
+    'Chandrapur': 'Maharashtra',
+    'Parbhani': 'Maharashtra',
+    'Ichalkaranji': 'Maharashtra',
+    'Jalna': 'Maharashtra',
+    'Ambarnath': 'Maharashtra',
+    'Bhusawal': 'Maharashtra',
+    'Panvel': 'Maharashtra',
+    'Badlapur': 'Maharashtra',
+    'Beed': 'Maharashtra',
+    'Gondia': 'Maharashtra',
+    'Satara': 'Maharashtra',
+    'Yavatmal': 'Maharashtra',
+    'Achalpur': 'Maharashtra',
+    'Osmanabad (Dharashiv)': 'Maharashtra',
+    'Nandurbar': 'Maharashtra',
+    'Wardha': 'Maharashtra',
+    'Udgir': 'Maharashtra',
+    'Hinganghat': 'Maharashtra',
+
+    // Karnataka (All 31 Districts, Taluks & Major Towns)
+    'Bengaluru (Bangalore)': 'Karnataka',
+    'Bengaluru Urban': 'Karnataka',
+    'Bengaluru Rural': 'Karnataka',
+    'Devanahalli': 'Karnataka',
+    'Hoskote': 'Karnataka',
+    'Nelamangala': 'Karnataka',
+    'Doddaballapura': 'Karnataka',
+    'Anekal': 'Karnataka',
+    'Yelahanka': 'Karnataka',
+    'Kengeri': 'Karnataka',
+    'Krishnarajapura': 'Karnataka',
+
+    'Mysuru (Mysore)': 'Karnataka',
+    'Hunsur': 'Karnataka',
+    'K R Nagar': 'Karnataka',
+    'Nanjangud': 'Karnataka',
+    'Periyapatna': 'Karnataka',
+    'T Narasipura': 'Karnataka',
+
+    'Hubballi-Dharwad': 'Karnataka',
+    'Dharwad': 'Karnataka',
+    'Kalghatgi': 'Karnataka',
+    'Kundgol': 'Karnataka',
+    'Navalgund': 'Karnataka',
+
+    'Mangaluru (Mangalore)': 'Karnataka',
+    'Dakshina Kannada': 'Karnataka',
+    'Bantwal': 'Karnataka',
+    'Belthangady': 'Karnataka',
+    'Puttur': 'Karnataka',
+    'Sullia': 'Karnataka',
+    'Moodabidri': 'Karnataka',
+
+    'Belagavi (Belgaum)': 'Karnataka',
+    'Athani': 'Karnataka',
+    'Bailhongal': 'Karnataka',
+    'Chikodi': 'Karnataka',
+    'Gokak': 'Karnataka',
+    'Hukkeri': 'Karnataka',
+    'Khanapur': 'Karnataka',
+    'Mudalgi': 'Karnataka',
+    'Nipani': 'Karnataka',
+    'Raybag': 'Karnataka',
+    'Ramdurg': 'Karnataka',
+    'Saundatti': 'Karnataka',
+
+    'Gulbarga (Kalaburagi)': 'Karnataka',
+    'Afzalpur': 'Karnataka',
+    'Aland': 'Karnataka',
+    'Chincholi': 'Karnataka',
+    'Chitapur': 'Karnataka',
+    'Jevargi': 'Karnataka',
+    'Sedam': 'Karnataka',
+    'Shahabad': 'Karnataka',
+
+    'Davanagere': 'Karnataka',
+    'Harihar': 'Karnataka',
+    'Jagalur': 'Karnataka',
+    'Channagiri': 'Karnataka',
+    'Honnali': 'Karnataka',
+
+    'Ballari (Bellary)': 'Karnataka',
+    'Siruguppa': 'Karnataka',
+    'Sandur': 'Karnataka',
+    'Kampli': 'Karnataka',
+
+    'Vijayanagara': 'Karnataka',
+    'Hosapete (Hospet)': 'Karnataka',
+    'Harapanahalli': 'Karnataka',
+    'Hagari Bommanahalli': 'Karnataka',
+    'Kotturu': 'Karnataka',
+    'Kudligi': 'Karnataka',
+
+    'Vijayapura (Bijapur)': 'Karnataka',
+    'Indi': 'Karnataka',
+    'Muddebihal': 'Karnataka',
+    'Sindgi': 'Karnataka',
+    'Basavana Bagewadi': 'Karnataka',
+    'Talikota': 'Karnataka',
+
+    'Shimoga (Shivamogga)': 'Karnataka',
+    'Bhadravati': 'Karnataka',
+    'Sagar': 'Karnataka',
+    'Shikaripura': 'Karnataka',
+    'Soraba': 'Karnataka',
+    'Thirthahalli': 'Karnataka',
+
+    'Tumakuru (Tumkur)': 'Karnataka',
+    'Chikkanayakanahalli': 'Karnataka',
+    'Gubbi': 'Karnataka',
+    'Koratagere': 'Karnataka',
+    'Kunigal': 'Karnataka',
+    'Madhugiri': 'Karnataka',
+    'Pavagada': 'Karnataka',
+    'Sira': 'Karnataka',
+    'Tiptur': 'Karnataka',
+    'Turuvekere': 'Karnataka',
+
+    'Raichur': 'Karnataka',
+    'Deodurg': 'Karnataka',
+    'Lingsugur': 'Karnataka',
+    'Manvi': 'Karnataka',
+    'Sindhanur': 'Karnataka',
+
+    'Bidar': 'Karnataka',
+    'Basavakalyan': 'Karnataka',
+    'Bhalki': 'Karnataka',
+    'Humnabad': 'Karnataka',
+    'Aurad': 'Karnataka',
+
+    'Gadag-Betageri': 'Karnataka',
+    'Gajendragad': 'Karnataka',
+    'Lakshmeshwar': 'Karnataka',
+    'Mundargi': 'Karnataka',
+    'Nargund': 'Karnataka',
+    'Ron': 'Karnataka',
+    'Shirahatti': 'Karnataka',
+
+    'Robertsonpet (KGF)': 'Karnataka',
+    'Kolar': 'Karnataka',
+    'Bangarapet': 'Karnataka',
+    'Malur': 'Karnataka',
+    'Mulbagal': 'Karnataka',
+    'Srinivaspur': 'Karnataka',
+
+    'Hassan': 'Karnataka',
+    'Alur': 'Karnataka',
+    'Arkalgud': 'Karnataka',
+    'Arsikere': 'Karnataka',
+    'Belur': 'Karnataka',
+    'Channarayapatna': 'Karnataka',
+    'Holenarasipura': 'Karnataka',
+    'Sakleshpur': 'Karnataka',
+
+    'Chitradurga': 'Karnataka',
+    'Challakere': 'Karnataka',
+    'Hiriyur': 'Karnataka',
+    'Holalkere': 'Karnataka',
+    'Hosadurga': 'Karnataka',
+    'Molakalmuru': 'Karnataka',
+
+    'Udupi': 'Karnataka',
+    'Brahmavar': 'Karnataka',
+    'Byndoor': 'Karnataka',
+    'Karkala': 'Karnataka',
+    'Kundapura': 'Karnataka',
+    'Kaup': 'Karnataka',
+
+    'Mandya': 'Karnataka',
+    'Maddur': 'Karnataka',
+    'Malavalli': 'Karnataka',
+    'Pandavapura': 'Karnataka',
+    'Srirangapatna': 'Karnataka',
+    'Krishnarajpet': 'Karnataka',
+    'Nagamangala': 'Karnataka',
+
+    'Chikmagalur (Chikkamagaluru)': 'Karnataka',
+    'Birur': 'Karnataka',
+    'Kadur': 'Karnataka',
+    'Koppa': 'Karnataka',
+    'Mudigere': 'Karnataka',
+    'Sringeri': 'Karnataka',
+    'Tarikere': 'Karnataka',
+
+    'Koppal': 'Karnataka',
+    'Gangavati': 'Karnataka',
+    'Kushtagi': 'Karnataka',
+    'Yelburga': 'Karnataka',
+    'Karatagi': 'Karnataka',
+
+    'Bagalkot': 'Karnataka',
+    'Badami': 'Karnataka',
+    'Guledgudda': 'Karnataka',
+    'Hungund': 'Karnataka',
+    'Ilkal': 'Karnataka',
+    'Jamkhandi': 'Karnataka',
+    'Mudhol': 'Karnataka',
+    'Rabkavi Banhatti': 'Karnataka',
+
+    'Haveri': 'Karnataka',
+    'Byadgi': 'Karnataka',
+    'Hangal': 'Karnataka',
+    'Hirekerur': 'Karnataka',
+    'Ranebennuru': 'Karnataka',
+    'Savanur': 'Karnataka',
+    'Shiggaon': 'Karnataka',
+
+    'Yadgir': 'Karnataka',
+    'Gurmatkal': 'Karnataka',
+    'Shahapur': 'Karnataka',
+    'Shorapur': 'Karnataka',
+
+    'Chikkaballapur': 'Karnataka',
+    'Bagepalli': 'Karnataka',
+    'Chintamani': 'Karnataka',
+    'Gauribidanur': 'Karnataka',
+    'Sidlaghatta': 'Karnataka',
+
+    'Madikeri (Kodagu)': 'Karnataka',
+    'Somwarpet': 'Karnataka',
+    'Virajpet': 'Karnataka',
+    'Kushalnagar': 'Karnataka',
+
+    'Uttara Kannada': 'Karnataka',
+    'Karwar': 'Karnataka',
+    'Ankola': 'Karnataka',
+    'Bhatkal': 'Karnataka',
+    'Haliyal': 'Karnataka',
+    'Honnavar': 'Karnataka',
+    'Kumta': 'Karnataka',
+    'Sirsi': 'Karnataka',
+    'Dandeli': 'Karnataka',
+
+    'Ramanagara': 'Karnataka',
+    'Channapatna': 'Karnataka',
+    'Kanakapura': 'Karnataka',
+    'Magadi': 'Karnataka',
+
+    'Chamarajanagar': 'Karnataka',
+    'Gundlupet': 'Karnataka',
+    'Kollegal': 'Karnataka',
+
+    // Tamil Nadu
+    'Chennai': 'Tamil Nadu',
+    'Coimbatore': 'Tamil Nadu',
+    'Madurai': 'Tamil Nadu',
+    'Tiruchirappalli (Trichy)': 'Tamil Nadu',
+    'Salem': 'Tamil Nadu',
+    'Tiruppur': 'Tamil Nadu',
+    'Erode': 'Tamil Nadu',
+    'Tirunelveli': 'Tamil Nadu',
+    'Vellore': 'Tamil Nadu',
+    'Thoothukudi (Tuticorin)': 'Tamil Nadu',
+    'Nagercoil (Kanyakumari)': 'Tamil Nadu',
+    'Thanjavur': 'Tamil Nadu',
+    'Dindigul': 'Tamil Nadu',
+    'Ranipet': 'Tamil Nadu',
+    'Sivakasi': 'Tamil Nadu',
+    'Karur': 'Tamil Nadu',
+    'Udhagamandalam (Ooty)': 'Tamil Nadu',
+    'Hosur': 'Tamil Nadu',
+    'Kanchipuram': 'Tamil Nadu',
+    'Kumarapalayam': 'Tamil Nadu',
+    'Karaikudi': 'Tamil Nadu',
+    'Neyveli': 'Tamil Nadu',
+    'Cuddalore': 'Tamil Nadu',
+    'Kumbakonam': 'Tamil Nadu',
+    'Tiruvannamalai': 'Tamil Nadu',
+    'Pollachi': 'Tamil Nadu',
+    'Rajapalayam': 'Tamil Nadu',
+    'Gudiyatham': 'Tamil Nadu',
+    'Pudukkottai': 'Tamil Nadu',
+
+    // Delhi NCR & Neighboring
+    'New Delhi': 'Delhi',
+    'Central Delhi': 'Delhi',
+    'North Delhi': 'Delhi',
+    'South Delhi': 'Delhi',
+    'East Delhi': 'Delhi',
+    'West Delhi': 'Delhi',
+    'Noida': 'Uttar Pradesh',
+    'Greater Noida': 'Uttar Pradesh',
+    'Gurugram (Gurgaon)': 'Haryana',
+    'Faridabad': 'Haryana',
+    'Ghaziabad': 'Uttar Pradesh',
+
+    // Uttar Pradesh
+    'Lucknow': 'Uttar Pradesh',
+    'Kanpur': 'Uttar Pradesh',
+    'Agra': 'Uttar Pradesh',
+    'Meerut': 'Uttar Pradesh',
+    'Varanasi': 'Uttar Pradesh',
+    'Prayagraj (Allahabad)': 'Uttar Pradesh',
+    'Bareilly': 'Uttar Pradesh',
+    'Aligarh': 'Uttar Pradesh',
+    'Moradabad': 'Uttar Pradesh',
+    'Saharanpur': 'Uttar Pradesh',
+    'Gorakhpur': 'Uttar Pradesh',
+    'Firozabad': 'Uttar Pradesh',
+    'Jhansi': 'Uttar Pradesh',
+    'Muzaffarnagar': 'Uttar Pradesh',
+    'Mathura': 'Uttar Pradesh',
+    'Budaun': 'Uttar Pradesh',
+    'Rampur': 'Uttar Pradesh',
+    'Shahjahanpur': 'Uttar Pradesh',
+    'Farrukhabad': 'Uttar Pradesh',
+    'Ayodhya (Faizabad)': 'Uttar Pradesh',
+    'Jaunpur': 'Uttar Pradesh',
+    'Lakhimpur Kheri': 'Uttar Pradesh',
+    'Hathras': 'Uttar Pradesh',
+    'Banda': 'Uttar Pradesh',
+    'Pilibhit': 'Uttar Pradesh',
+    'Unnao': 'Uttar Pradesh',
+    'Rae Bareli': 'Uttar Pradesh',
+
+    // West Bengal
+    'Kolkata': 'West Bengal',
+    'Howrah': 'West Bengal',
+    'Asansol': 'West Bengal',
+    'Siliguri': 'West Bengal',
+    'Durgapur': 'West Bengal',
+    'Bardhaman (Burdwan)': 'West Bengal',
+    'Malda': 'West Bengal',
+    'Baharampur (Murshidabad)': 'West Bengal',
+    'Habra': 'West Bengal',
+    'Kharagpur': 'West Bengal',
+    'Shantipur': 'West Bengal',
+    'Dankuni': 'West Bengal',
+    'Dhulian': 'West Bengal',
+    'Ranaghat': 'West Bengal',
+    'Haldia': 'West Bengal',
+    'Raiganj': 'West Bengal',
+    'Krishnanagar': 'West Bengal',
+    'Nabadwip': 'West Bengal',
+    'Midnapore (Medinipur)': 'West Bengal',
+    'Jalpaiguri': 'West Bengal',
+    'Balurghat': 'West Bengal',
+    'Basirhat': 'West Bengal',
+
+    // Gujarat
+    'Ahmedabad': 'Gujarat',
+    'Surat': 'Gujarat',
+    'Vadodara': 'Gujarat',
+    'Rajkot': 'Gujarat',
+    'Bhavnagar': 'Gujarat',
+    'Jamnagar': 'Gujarat',
+    'Junagadh': 'Gujarat',
+    'Gandhinagar': 'Gujarat',
+    'Nadiad': 'Gujarat',
+    'Gandhidham': 'Gujarat',
+    'Anand': 'Gujarat',
+    'Morbi': 'Gujarat',
+    'Mehsana': 'Gujarat',
+    'Bharuch': 'Gujarat',
+    'Vapi': 'Gujarat',
+    'Navsari': 'Gujarat',
+    'Veraval (Somnath)': 'Gujarat',
+    'Porbandar': 'Gujarat',
+    'Godhra': 'Gujarat',
+    'Bhuj (Kutch)': 'Gujarat',
+    'Patan': 'Gujarat',
+
+    // Rajasthan
+    'Jaipur': 'Rajasthan',
+    'Jodhpur': 'Rajasthan',
+    'Kota': 'Rajasthan',
+    'Bikaner': 'Rajasthan',
+    'Ajmer': 'Rajasthan',
+    'Udaipur': 'Rajasthan',
+    'Bhilwara': 'Rajasthan',
+    'Alwar': 'Rajasthan',
+    'Bharatpur': 'Rajasthan',
+    'Sikar': 'Rajasthan',
+    'Pali': 'Rajasthan',
+    'Sri Ganganagar': 'Rajasthan',
+    'Kishangarh': 'Rajasthan',
+    'Baran': 'Rajasthan',
+    'Dholpur': 'Rajasthan',
+    'Tonk': 'Rajasthan',
+    'Beawar': 'Rajasthan',
+    'Hanumangarh': 'Rajasthan',
+    'Jhunjhunu': 'Rajasthan',
+
+    // Kerala
+    'Thiruvananthapuram (Trivandrum)': 'Kerala',
+    'Kochi (Cochin)': 'Kerala',
+    'Kozhikode (Calicut)': 'Kerala',
+    'Kollam (Quilon)': 'Kerala',
+    'Thrissur': 'Kerala',
+    'Kannur': 'Kerala',
+    'Alappuzha (Alleppey)': 'Kerala',
+    'Kottayam': 'Kerala',
+    'Palakkad': 'Kerala',
+    'Manjeri': 'Kerala',
+    'Thalassery': 'Kerala',
+    'Ponnani': 'Kerala',
+    'Vatakara': 'Kerala',
+    'Kanhangad': 'Kerala',
+    'Payyanur': 'Kerala',
+    'Koyilandy': 'Kerala',
+    'Tirur': 'Kerala',
+    'Kasaragod': 'Kerala',
+
+    // Jammu & Kashmir & Ladakh
+    'Srinagar': 'Jammu & Kashmir',
+    'Jammu': 'Jammu & Kashmir',
+    'Anantnag': 'Jammu & Kashmir',
+    'Baramulla': 'Jammu & Kashmir',
+    'Kathua': 'Jammu & Kashmir',
+    'Udhampur': 'Jammu & Kashmir',
+    'Sopore': 'Jammu & Kashmir',
+    'Pulwama': 'Jammu & Kashmir',
+    'Kupwara': 'Jammu & Kashmir',
+    'Poonch': 'Jammu & Kashmir',
+    'Rajouri': 'Jammu & Kashmir',
+    'Leh': 'Ladakh',
+    'Kargil': 'Ladakh',
+
+    // Bihar
+    'Patna': 'Bihar',
+    'Gaya': 'Bihar',
+    'Bhagalpur': 'Bihar',
+    'Muzaffarpur': 'Bihar',
+    'Purnia': 'Bihar',
+    'Darbhanga': 'Bihar',
+    'Bihar Sharif (Nalanda)': 'Bihar',
+    'Arrah (Bhojpur)': 'Bihar',
+    'Begusarai': 'Bihar',
+    'Katihar': 'Bihar',
+    'Munger': 'Bihar',
+    'Chhapra (Saran)': 'Bihar',
+    'Samastipur': 'Bihar',
+    'Bettiah (West Champaran)': 'Bihar',
+    'Sasaram (Rohtas)': 'Bihar',
+    'Hajipur (Vaishali)': 'Bihar',
+    'Motihari (East Champaran)': 'Bihar',
+
+    // Madhya Pradesh
+    'Indore': 'Madhya Pradesh',
+    'Bhopal': 'Madhya Pradesh',
+    'Jabalpur': 'Madhya Pradesh',
+    'Gwalior': 'Madhya Pradesh',
+    'Ujjain': 'Madhya Pradesh',
+    'Sagar': 'Madhya Pradesh',
+    'Dewas': 'Madhya Pradesh',
+    'Satna': 'Madhya Pradesh',
+    'Ratlam': 'Madhya Pradesh',
+    'Rewa': 'Madhya Pradesh',
+    'Murwara (Katni)': 'Madhya Pradesh',
+    'Singrauli': 'Madhya Pradesh',
+    'Burhanpur': 'Madhya Pradesh',
+    'Khandwa': 'Madhya Pradesh',
+    'Bhind': 'Madhya Pradesh',
+    'Chhatarpur': 'Madhya Pradesh',
+    'Damoh': 'Madhya Pradesh',
+    'Mandsaur': 'Madhya Pradesh',
+    'Khargone': 'Madhya Pradesh',
+
+    // Punjab & Haryana & Chandigarh
+    'Chandigarh': 'Chandigarh',
+    'Ludhiana': 'Punjab',
+    'Amritsar': 'Punjab',
+    'Jalandhar': 'Punjab',
+    'Patiala': 'Punjab',
+    'Bathinda': 'Punjab',
+    'Mohali (SAS Nagar)': 'Punjab',
+    'Hoshiarpur': 'Punjab',
+    'Pathankot': 'Punjab',
+    'Moga': 'Punjab',
+    'Abohar': 'Punjab',
+    'Malerkotla': 'Punjab',
+    'Khanna': 'Punjab',
+    'Phagwara': 'Punjab',
+    'Muktsar': 'Punjab',
+    'Panipat': 'Haryana',
+    'Ambala': 'Haryana',
+    'Yamunanagar': 'Haryana',
+    'Rohtak': 'Haryana',
+    'Hisar': 'Haryana',
+    'Karnal': 'Haryana',
+    'Sonipat': 'Haryana',
+    'Panchkula': 'Haryana',
+    'Bhiwani': 'Haryana',
+    'Sirsa': 'Haryana',
+
+    // Odisha
+    'Bhubaneswar': 'Odisha',
+    'Cuttack': 'Odisha',
+    'Rourkela': 'Odisha',
+    'Berhampur (Ganjam)': 'Odisha',
+    'Sambalpur': 'Odisha',
+    'Puri': 'Odisha',
+    'Balasore': 'Odisha',
+    'Bhadrak': 'Odisha',
+    'Baripada (Mayurbhanj)': 'Odisha',
+    'Jharsuguda': 'Odisha',
+    'Bargarh': 'Odisha',
+
+    // Assam & North East States
+    'Guwahati': 'Assam',
+    'Silchar': 'Assam',
+    'Dibrugarh': 'Assam',
+    'Jorhat': 'Assam',
+    'Nagaon': 'Assam',
+    'Tinsukia': 'Assam',
+    'Tezpur': 'Assam',
+    'Shillong': 'Meghalaya',
+    'Imphal': 'Manipur',
+    'Aizawl': 'Mizoram',
+    'Agartala': 'Tripura',
+    'Kohima': 'Nagaland',
+    'Dimapur': 'Nagaland',
+    'Gangtok': 'Sikkim',
+    'Itanagar': 'Arunachal Pradesh',
+
+    // Jharkhand & Chhattisgarh
+    'Ranchi': 'Jharkhand',
+    'Jamshedpur': 'Jharkhand',
+    'Dhanbad': 'Jharkhand',
+    'Bokaro Steel City': 'Jharkhand',
+    'Deoghar': 'Jharkhand',
+    'Phusro': 'Jharkhand',
+    'Hazaribagh': 'Jharkhand',
+    'Giridih': 'Jharkhand',
+    'Raipur': 'Chhattisgarh',
+    'Bhilai (Durg)': 'Chhattisgarh',
+    'Bilaspur': 'Chhattisgarh',
+    'Korba': 'Chhattisgarh',
+    'Rajnandgaon': 'Chhattisgarh',
+    'Ambikapur': 'Chhattisgarh',
+
+    // Uttarakhand & Himachal Pradesh
+    'Dehradun': 'Uttarakhand',
+    'Haridwar': 'Uttarakhand',
+    'Roorkee': 'Uttarakhand',
+    'Haldwani': 'Uttarakhand',
+    'Rudrapur': 'Uttarakhand',
+    'Rishikesh': 'Uttarakhand',
+    'Nainital': 'Uttarakhand',
+    'Shimla': 'Himachal Pradesh',
+    'Dharamshala': 'Himachal Pradesh',
+    'Solan': 'Himachal Pradesh',
+    'Mandi': 'Himachal Pradesh',
+
+    // Goa & Union Territories
+    'Panaji': 'Goa',
+    'Margao': 'Goa',
+    'Vasco da Gama': 'Goa',
+    'Mapusa': 'Goa',
+    'Pondicherry (Puducherry)': 'Puducherry',
+    'Karaikal': 'Puducherry',
+    'Port Blair': 'Andaman & Nicobar Islands',
+    'Silvassa': 'Dadra & Nagar Haveli',
+    'Daman': 'Daman & Diu',
+    'Kavaratti': 'Lakshadweep',
+  };
 
   bool _obscurePassword = true;
   bool _isLoading = false;
@@ -38,10 +697,26 @@ class _LoginScreenState extends State<LoginScreen>
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
 
+  late AnimationController _zoomController;
+  late Animation<double> _zoomAnimation;
+
   @override
   void initState() {
     super.initState();
     _selectedRole = widget.initialRole;
+
+    // Slow Makkah Background Zoom Animation (1.0 -> 1.18 Ken Burns Effect)
+    _zoomController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 12),
+    )..repeat(reverse: true);
+
+    _zoomAnimation = Tween<double>(begin: 1.0, end: 1.18).animate(
+      CurvedAnimation(
+        parent: _zoomController,
+        curve: Curves.easeInOut,
+      ),
+    );
 
     // Entrance Fade & Slide Animation Setup
     _entranceController = AnimationController(
@@ -76,36 +751,405 @@ class _LoginScreenState extends State<LoginScreen>
     );
 
     _entranceController.forward();
+    _passwordController.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _zoomController.dispose();
     _entranceController.dispose();
     _pulseController.dispose();
     _mobileEmailController.dispose();
     _passwordController.dispose();
     _fullNameController.dispose();
     _agencyNameController.dispose();
+    _firstNameController.dispose();
+    _lastNameController.dispose();
+    _mobileController.dispose();
+    _emailController.dispose();
+    _cityController.dispose();
+    _stateController.dispose();
     super.dispose();
   }
 
-  void _handleLoginSubmit() {
+  void _continueAsGuest() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (context) => MainNavigationScreen(
+          initialRole: UserRole.pilgrimUser,
+          userData: const {
+            'full_name': 'Guest Pilgrim',
+            'user_role': 'pilgrimUser',
+            'is_guest': true,
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPasswordStrengthIndicator(String password) {
+    double strength = 0.0;
+    if (password.length >= 8) strength += 0.34;
+    if (RegExp(r'[A-Za-z]').hasMatch(password)) strength += 0.33;
+    if (RegExp(r'\d').hasMatch(password)) strength += 0.33;
+    strength = strength.clamp(0.0, 1.0);
+
+    Color color = const Color(0xFFEF4444);
+    String label = 'Weak';
+    if (strength > 0.66) {
+      color = const Color(0xFF10B981);
+      label = 'Strong';
+    } else if (strength > 0.33) {
+      color = const Color(0xFFF59E0B);
+      label = 'Fair';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Password Strength:',
+              style: TextStyle(fontSize: 11, color: Color(0xFF64756A)),
+            ),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(
+            value: strength,
+            backgroundColor: const Color(0xFFE5E7EB),
+            valueColor: AlwaysStoppedAnimation<Color>(color),
+            minHeight: 4,
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showCitySearchModal(BuildContext context) {
+    String searchFilter = '';
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (modalContext, setModalState) {
+            final citiesList = _panIndiaCityStateMap.keys.where((city) {
+              final query = searchFilter.toLowerCase().trim();
+              if (query.isEmpty) return true;
+              final state = _panIndiaCityStateMap[city]!.toLowerCase();
+              return city.toLowerCase().contains(query) ||
+                  state.contains(query);
+            }).toList();
+
+            return Material(
+              color: Colors.white,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(24)),
+              child: Container(
+                height: MediaQuery.of(context).size.height * 0.80,
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: const [
+                            Icon(Icons.location_city_rounded,
+                                color: Color(0xFF064E3B), size: 22),
+                            SizedBox(width: 8),
+                            Text(
+                              'Select Pan India City',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF064E3B),
+                              ),
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded,
+                              color: Color(0xFF6B7280), size: 20),
+                          onPressed: () => Navigator.pop(modalContext),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      autofocus: true,
+                      onChanged: (val) {
+                        setModalState(() {
+                          searchFilter = val;
+                        });
+                      },
+                      style: const TextStyle(
+                          fontSize: 13, color: Color(0xFF173B2B)),
+                      decoration: InputDecoration(
+                        hintText: 'Search Pan India city or state...',
+                        prefixIcon: const Icon(Icons.search_rounded,
+                            color: Color(0xFF064E3B), size: 20),
+                        suffixIcon: searchFilter.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded, size: 18),
+                                onPressed: () {
+                                  setModalState(() {
+                                    searchFilter = '';
+                                  });
+                                },
+                              )
+                            : null,
+                        filled: true,
+                        fillColor: const Color(0xFFF9FAFB),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                              const BorderSide(color: Color(0xFFE5E7EB)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                              const BorderSide(color: Color(0xFFE5E7EB)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                              const BorderSide(color: Color(0xFF064E3B)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: citiesList.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No matching Pan India cities found',
+                                style: TextStyle(
+                                    color: Color(0xFF64756A), fontSize: 13),
+                              ),
+                            )
+                          : ListView.separated(
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: citiesList.length,
+                              separatorBuilder: (_, __) => const Divider(
+                                  height: 1, color: Color(0xFFF3F4F6)),
+                              itemBuilder: (context, index) {
+                                final cityName = citiesList[index];
+                                final stateName =
+                                    _panIndiaCityStateMap[cityName]!;
+                                final isSelected =
+                                    _cityController.text == cityName;
+
+                                return Material(
+                                  color: Colors.transparent,
+                                  child: ListTile(
+                                    dense: true,
+                                    title: Text(
+                                      cityName,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: isSelected
+                                            ? FontWeight.bold
+                                            : FontWeight.w600,
+                                        color: isSelected
+                                            ? const Color(0xFF064E3B)
+                                            : const Color(0xFF173B2B),
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      'State: $stateName',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF64756A),
+                                      ),
+                                    ),
+                                    trailing: isSelected
+                                        ? const Icon(Icons.check_circle_rounded,
+                                            color: Color(0xFF064E3B), size: 20)
+                                        : const Icon(
+                                            Icons.chevron_right_rounded,
+                                            color: Color(0xFF9CA3AF),
+                                            size: 18),
+                                    onTap: () {
+                                      setState(() {
+                                        _cityController.text = cityName;
+                                        _stateController.text = stateName;
+                                      });
+                                      Navigator.pop(modalContext);
+                                    },
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _handleLoginSubmit() async {
     if (_formKey.currentState!.validate()) {
       setState(() => _isLoading = true);
 
-      Future.delayed(const Duration(milliseconds: 1000), () {
+      if (_isSignUpMode) {
+        // --------------------------------------------------------------------
+        // User Registration Submission (POST /api/auth/register)
+        // --------------------------------------------------------------------
+        final firstName = _firstNameController.text.trim();
+        final lastName = _lastNameController.text.trim();
+        final mobile = _mobileController.text.trim();
+        final email = _emailController.text.trim().toLowerCase();
+        final city = _cityController.text.trim();
+        final state = _stateController.text.trim();
+        final password = _passwordController.text.trim();
+        final agencyName = _selectedRole == UserRole.travelAgent
+            ? _agencyNameController.text.trim()
+            : null;
+
+        final res = await ApiService.registerUser(
+          firstName: firstName,
+          lastName: lastName,
+          mobile: mobile,
+          email: email,
+          city: city,
+          state: state,
+          password: password,
+          userRole: _selectedRole.name,
+          agencyName: agencyName,
+        );
+
         if (mounted) {
           setState(() => _isLoading = false);
+
+          if (res == null) {
+            final errDetail = ApiService.lastError.isNotEmpty
+                ? '\nReason: ${ApiService.lastError}'
+                : '';
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: const Color(0xFFDC2626),
+                duration: const Duration(seconds: 5),
+                content: Text(
+                  '❌ Registration Failed. $errDetail',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+              ),
+            );
+            return;
+          }
+
+          final registeredUser = {
+            'id': res['user_id'] ?? res['id'] ?? 1,
+            'first_name': firstName,
+            'last_name': lastName,
+            'full_name': '$firstName $lastName'.trim(),
+            'mobile': mobile,
+            'email': email,
+            'city': city,
+            'state': state,
+            'agency_name': agencyName,
+            'user_role': _selectedRole.name,
+          };
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFF064E3B),
+              duration: const Duration(seconds: 4),
+              content: Text(
+                '🎉 ${res['message'] ?? 'Registration successful!'}',
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              ),
+            ),
+          );
 
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => MainNavigationScreen(
                 initialRole: _selectedRole,
+                userData: registeredUser,
               ),
             ),
           );
         }
-      });
+      } else {
+        // --------------------------------------------------------------------
+        // User Login API: POST /api/auth/login (Flask API)
+        // --------------------------------------------------------------------
+        final mobile = _mobileEmailController.text.trim();
+        final password = _passwordController.text.trim();
+
+        final loginRes = await ApiService.loginFlaskUser(
+          mobile: mobile,
+          password: password,
+          userRole: _selectedRole.name,
+        );
+
+        if (mounted) {
+          setState(() => _isLoading = false);
+
+          if (loginRes == null) {
+            final errDetail = ApiService.lastError.isNotEmpty
+                ? '\nReason: ${ApiService.lastError}'
+                : '';
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: const Color(0xFFDC2626),
+                duration: const Duration(seconds: 5),
+                content: Text(
+                  '❌ Login Failed. Please check credentials or Flask backend.$errDetail',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+              ),
+            );
+            return;
+          }
+
+          final userObj = (loginRes['user'] as Map<String, dynamic>?) ?? {};
+          final fullName = userObj['full_name'] ??
+              '${userObj['first_name'] ?? ''} ${userObj['last_name'] ?? ''}'
+                  .trim();
+          userObj['full_name'] =
+              fullName.isNotEmpty ? fullName : 'Pilgrim User';
+          userObj['user_role'] = _selectedRole.name;
+
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => MainNavigationScreen(
+                initialRole: _selectedRole,
+                userData: userObj,
+              ),
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -113,618 +1157,801 @@ class _LoginScreenState extends State<LoginScreen>
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF041A13),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // 1. Deep Royal Emerald Night Sky Background
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Color(0xFF041A13),
-                  Color(0xFF07271D),
-                  Color(0xFF0B3B2C),
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
-          ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: const Color(0xFFFAF7F2), // Warm Creamy Ivory Background (Same as Onboarding Page)
+        body: SafeArea(
+          child: FadeTransition(
+            opacity: _fadeAnimation,
+            child: SlideTransition(
+              position: _slideAnimation,
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 22, vertical: 16),
+                    child: Column(
+                      children: [
+                        const SizedBox(height: 12),
 
-          // 2. Kaaba Illustration Custom Painter Layer
-          CustomPaint(
-            painter: KaabaBackgroundPainter(),
-          ),
-
-          // 3. Translucent Royal Atmosphere Gradient Overlay
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  const Color(0xFF041A13).withOpacity(0.90),
-                  const Color(0xFF07271D).withOpacity(0.85),
-                  Colors.black.withOpacity(0.75),
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
-          ),
-
-          // 4. Main Royal Login Content with Entrance Animation
-          SafeArea(
-            child: FadeTransition(
-              opacity: _fadeAnimation,
-              child: SlideTransition(
-                position: _slideAnimation,
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 12),
-
-                      // Animated Glowing Crescent Mosque Logo & Title
-                      ScaleTransition(
-                        scale: _pulseAnimation,
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color:
-                                    const Color(0xFFD4AF37).withOpacity(0.35),
-                                blurRadius: 28,
-                                spreadRadius: 4,
-                              ),
-                            ],
-                          ),
+                        // Static Crescent Mosque Logo & Title
+                        Container(
+                          padding: const EdgeInsets.all(8),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: const [
-                              CrescentMosqueLogo(size: 54),
+                              CrescentMosqueLogo(size: 50),
                               SizedBox(width: 12),
                               Text(
                                 'UmrahaGo',
                                 style: TextStyle(
-                                  color: Color(0xFFFFF0A5),
+                                  color: Color(0xFF043829), // Rich Deep Emerald (Same as Onboarding Title)
                                   fontSize: 32,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 1.0,
-                                  shadows: [
-                                    Shadow(
-                                      color: Color(0xFFD4AF37),
-                                      blurRadius: 16,
-                                    ),
-                                  ],
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Your Sacred Journey • Our Royal Commitment',
-                        style: TextStyle(
-                          color: Color(0xFFD4AF37),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-
-                      const SizedBox(height: 26),
-
-                      // Dual User Role Selector Segment Switcher
-                      Container(
-                        width: screenWidth,
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.10),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: const Color(0xFFD4AF37).withOpacity(0.50),
-                            width: 1.2,
+                        const SizedBox(height: 2),
+                        const Text(
+                          'Your Sacred Journey • Our Royal Commitment',
+                          style: TextStyle(
+                            color: Color(0xFF556B60), // Warm Muted Slate
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.3,
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.20),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
                         ),
-                        child: Row(
-                          children: [
-                            // Pilgrim User Button Segment
-                            Expanded(
-                              child: InkWell(
-                                onTap: () {
-                                  setState(() => _selectedRole =
-                                      UserRole.pilgrimUser);
-                                },
-                                borderRadius: BorderRadius.circular(14),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 250),
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 11),
-                                  decoration: BoxDecoration(
-                                    gradient: _selectedRole ==
-                                            UserRole.pilgrimUser
-                                        ? const LinearGradient(
-                                            colors: [
-                                              Color(0xFFFFF0A5),
-                                              Color(0xFFEAA72A),
-                                              Color(0xFFD4AF37),
-                                            ],
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                          )
-                                        : null,
-                                    color: _selectedRole == UserRole.pilgrimUser
-                                        ? null
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(14),
-                                    boxShadow: _selectedRole ==
-                                            UserRole.pilgrimUser
-                                        ? [
-                                            BoxShadow(
-                                              color: const Color(0xFFD4AF37)
-                                                  .withOpacity(0.40),
-                                              blurRadius: 8,
-                                            )
-                                          ]
-                                        : null,
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        Icons.person_rounded,
-                                        size: 18,
-                                        color: _selectedRole ==
-                                                UserRole.pilgrimUser
-                                            ? const Color(0xFF07271D)
-                                            : Colors.white70,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'Pilgrim Portal',
-                                        style: TextStyle(
-                                          color: _selectedRole ==
-                                                  UserRole.pilgrimUser
-                                              ? const Color(0xFF07271D)
-                                              : Colors.white,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
 
-                            // Travel Agent Partner Segment
-                            Expanded(
-                              child: InkWell(
-                                onTap: () {
-                                  setState(() => _selectedRole =
-                                      UserRole.travelAgent);
-                                },
-                                borderRadius: BorderRadius.circular(14),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 250),
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 11),
-                                  decoration: BoxDecoration(
-                                    gradient: _selectedRole ==
-                                            UserRole.travelAgent
-                                        ? const LinearGradient(
-                                            colors: [
-                                              Color(0xFFFFF0A5),
-                                              Color(0xFFEAA72A),
-                                              Color(0xFFD4AF37),
-                                            ],
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                          )
-                                        : null,
-                                    color: _selectedRole == UserRole.travelAgent
-                                        ? null
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(14),
-                                    boxShadow: _selectedRole ==
-                                            UserRole.travelAgent
-                                        ? [
-                                            BoxShadow(
-                                              color: const Color(0xFFD4AF37)
-                                                  .withOpacity(0.40),
-                                              blurRadius: 8,
-                                            )
-                                          ]
-                                        : null,
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        Icons.business_center_rounded,
-                                        size: 18,
-                                        color: _selectedRole ==
-                                                UserRole.travelAgent
-                                            ? const Color(0xFF07271D)
-                                            : Colors.white70,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'Agent Partner',
-                                        style: TextStyle(
-                                          color: _selectedRole ==
-                                                  UserRole.travelAgent
-                                              ? const Color(0xFF07271D)
-                                              : Colors.white,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                        const SizedBox(height: 24),
 
-                      const SizedBox(height: 22),
-
-                      // Royal Glassmorphism Form Container Card
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(24),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                          child: Container(
-                            padding: const EdgeInsets.all(22),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: const Color(0xFFD4AF37).withOpacity(0.40),
-                                width: 1.2,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.35),
-                                  blurRadius: 20,
-                                  offset: const Offset(0, 10),
-                                ),
-                              ],
+                        // Dual User Role Selector Segment Switcher
+                        Container(
+                          width: screenWidth,
+                          height: 48,
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: const Color(0xFF064E3B),
+                              width: 1.2,
                             ),
-                            child: Form(
-                              key: _formKey,
-                              child: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 300),
-                                child: Column(
-                                  key: ValueKey(
-                                      '${_selectedRole.name}_$_isSignUpMode'),
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          _isSignUpMode
-                                              ? (_selectedRole ==
-                                                      UserRole.travelAgent
-                                                  ? 'Register Agency Account'
-                                                  : 'Create Pilgrim Account')
-                                              : (_selectedRole ==
-                                                      UserRole.travelAgent
-                                                  ? 'Partner Portal Login'
-                                                  : 'Welcome Back, Pilgrim'),
-                                          style: const TextStyle(
-                                            color: Color(0xFF064E3B),
-                                            fontSize: 19,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFFEF3C7),
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                            border: Border.all(
-                                                color: const Color(0xFFFDE68A)),
-                                          ),
-                                          child: Text(
-                                            _selectedRole ==
-                                                    UserRole.travelAgent
-                                                ? 'AGENT'
-                                                : 'PILGRIM',
-                                            style: const TextStyle(
-                                              color: Color(0xFFB45309),
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.04),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Stack(
+                            children: [
+                              // 1. Sliding Emerald Pill Background Indicator
+                              AnimatedAlign(
+                                duration: const Duration(milliseconds: 280),
+                                curve: Curves.fastOutSlowIn,
+                                alignment: _selectedRole == UserRole.pilgrimUser
+                                    ? Alignment.centerLeft
+                                    : Alignment.centerRight,
+                                child: FractionallySizedBox(
+                                  widthFactor: 0.5,
+                                  child: Container(
+                                    height: double.infinity,
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        colors: [
+                                          Color(0xFF0D7A5D),
+                                          Color(0xFF064E3B),
+                                        ],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: const Color(0xFFD4AF37),
+                                        width: 1.2,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xFF064E3B)
+                                              .withValues(alpha: 0.35),
+                                          blurRadius: 8,
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _isSignUpMode
-                                          ? 'Fill in your details to get started with UmrahaGo'
-                                          : 'Enter your registered credentials to continue',
-                                      style: const TextStyle(
-                                          color: Color(0xFF64756A),
-                                          fontSize: 12),
-                                    ),
+                                  ),
+                                ),
+                              ),
 
-                                    const SizedBox(height: 20),
-
-                                    if (_isSignUpMode) ...[
-                                      TextFormField(
-                                        controller: _fullNameController,
-                                        style: const TextStyle(
-                                            fontSize: 13,
-                                            color: Color(0xFF173B2B)),
-                                        decoration: _buildInputDecoration(
-                                          label: 'Full Name',
-                                          icon: Icons.person_outline_rounded,
+                              // 2. Interactive Row of Pilgrim & Agent Taps
+                              Row(
+                                children: [
+                                  // Pilgrim Portal Tab Button
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () {
+                                        if (_selectedRole != UserRole.pilgrimUser) {
+                                          HapticFeedback.selectionClick();
+                                          setState(() =>
+                                              _selectedRole = UserRole.pilgrimUser);
+                                        }
+                                      },
+                                      borderRadius: BorderRadius.circular(14),
+                                      child: Center(
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              Icons.person_rounded,
+                                              size: 18,
+                                              color: _selectedRole ==
+                                                      UserRole.pilgrimUser
+                                                  ? Colors.white
+                                                  : const Color(0xFF064E3B),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            AnimatedDefaultTextStyle(
+                                              duration:
+                                                  const Duration(milliseconds: 250),
+                                              style: TextStyle(
+                                                color: _selectedRole ==
+                                                        UserRole.pilgrimUser
+                                                    ? Colors.white
+                                                    : const Color(0xFF064E3B),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                              child: const Text('Pilgrim Portal'),
+                                            ),
+                                          ],
                                         ),
-                                        validator: (val) =>
-                                            val == null || val.isEmpty
-                                                ? 'Please enter your name'
-                                                : null,
                                       ),
-                                      const SizedBox(height: 14),
+                                    ),
+                                  ),
 
-                                      if (_selectedRole ==
-                                          UserRole.travelAgent) ...[
+                                  // Travel Agent Partner Tab Button
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () {
+                                        if (_selectedRole != UserRole.travelAgent) {
+                                          HapticFeedback.selectionClick();
+                                          setState(() =>
+                                              _selectedRole = UserRole.travelAgent);
+                                        }
+                                      },
+                                      borderRadius: BorderRadius.circular(14),
+                                      child: Center(
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              Icons.business_center_rounded,
+                                              size: 18,
+                                              color: _selectedRole ==
+                                                      UserRole.travelAgent
+                                                  ? Colors.white
+                                                  : const Color(0xFF064E3B),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            AnimatedDefaultTextStyle(
+                                              duration:
+                                                  const Duration(milliseconds: 250),
+                                              style: TextStyle(
+                                                color: _selectedRole ==
+                                                        UserRole.travelAgent
+                                                    ? Colors.white
+                                                    : const Color(0xFF064E3B),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                              child: const Text('Agent Partner'),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 10),
+
+                        // Animated Role Feature Banner Ticker
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          child: Container(
+                            key: ValueKey(_selectedRole),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDCFCE7), // Soft Mint Green
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFF86EFAC),
+                                width: 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _selectedRole == UserRole.pilgrimUser
+                                      ? Icons.auto_awesome_rounded
+                                      : Icons.verified_rounded,
+                                  color: const Color(0xFF15803D),
+                                  size: 15,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    _selectedRole == UserRole.pilgrimUser
+                                        ? '✨ 10,000+ Verified Umrah Packages • 🤖 AI Assistant'
+                                        : '💼 0% Commission • ⚡ Lead Pipeline & Package Builder',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFF15803D),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        // Royal Glassmorphism Form Container Card
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(24),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                            child: Container(
+                              padding: const EdgeInsets.all(22),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(
+                                  color: const Color(0xFFD4AF37)
+                                      .withOpacity(0.40),
+                                  width: 1.2,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.35),
+                                    blurRadius: 20,
+                                    offset: const Offset(0, 10),
+                                  ),
+                                ],
+                              ),
+                              child: Form(
+                                key: _formKey,
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 300),
+                                  child: Column(
+                                    key: ValueKey(
+                                        '${_selectedRole.name}_$_isSignUpMode'),
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            _isSignUpMode
+                                                ? (_selectedRole ==
+                                                        UserRole.travelAgent
+                                                    ? 'Register Agency Account'
+                                                    : 'Create Pilgrim Account')
+                                                : (_selectedRole ==
+                                                        UserRole.travelAgent
+                                                    ? 'Partner Portal Login'
+                                                    : 'Welcome Back, Pilgrim'),
+                                            style: const TextStyle(
+                                              color: Color(0xFF064E3B),
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFEF3C7),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                  color:
+                                                      const Color(0xFFFDE68A)),
+                                            ),
+                                            child: Text(
+                                              _selectedRole ==
+                                                      UserRole.travelAgent
+                                                  ? 'AGENT'
+                                                  : 'PILGRIM',
+                                              style: const TextStyle(
+                                                color: Color(0xFFB45309),
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        _isSignUpMode
+                                            ? 'Fill in your details to get started with UmrahaGo'
+                                            : 'Enter your registered credentials to continue',
+                                        style: const TextStyle(
+                                            color: Color(0xFF64756A),
+                                            fontSize: 12),
+                                      ),
+
+                                      const SizedBox(height: 20),
+
+                                      if (_isSignUpMode) ...[
+                                        // 1. First Name * & Last Name (Optional) Row
+                                        Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Expanded(
+                                              child: TextFormField(
+                                                controller: _firstNameController,
+                                                style: const TextStyle(
+                                                    fontSize: 13,
+                                                    color: Color(0xFF173B2B)),
+                                                decoration: _buildInputDecoration(
+                                                  label: 'First Name *',
+                                                  icon: Icons
+                                                      .person_outline_rounded,
+                                                ),
+                                                validator: (val) => val == null ||
+                                                        val.trim().isEmpty
+                                                    ? 'Enter first name'
+                                                    : null,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: TextFormField(
+                                                controller: _lastNameController,
+                                                style: const TextStyle(
+                                                    fontSize: 13,
+                                                    color: Color(0xFF173B2B)),
+                                                decoration: _buildInputDecoration(
+                                                  label: 'Last Name (Optional)',
+                                                  icon: Icons
+                                                      .person_outline_rounded,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 14),
+
+                                        // 2. Mobile Number *
                                         TextFormField(
-                                          controller: _agencyNameController,
+                                          controller: _mobileController,
+                                          keyboardType: TextInputType.phone,
+                                          inputFormatters: [
+                                            FilteringTextInputFormatter
+                                                .digitsOnly,
+                                          ],
                                           style: const TextStyle(
                                               fontSize: 13,
                                               color: Color(0xFF173B2B)),
                                           decoration: _buildInputDecoration(
-                                            label: 'Agency Name',
-                                            icon: Icons.business_outlined,
+                                            label: 'Mobile Number *',
+                                            icon: Icons.phone_android_rounded,
+                                          ),
+                                          validator: (val) {
+                                            if (val == null ||
+                                                val.trim().isEmpty) {
+                                              return 'Please enter mobile number';
+                                            }
+                                            if (val.trim().length < 10) {
+                                              return 'Enter valid 10-digit mobile';
+                                            }
+                                            return null;
+                                          },
+                                        ),
+                                        const SizedBox(height: 14),
+
+                                        // 3. Email Address (Optional)
+                                        TextFormField(
+                                          controller: _emailController,
+                                          keyboardType:
+                                              TextInputType.emailAddress,
+                                          style: const TextStyle(
+                                              fontSize: 13,
+                                              color: Color(0xFF173B2B)),
+                                          decoration: _buildInputDecoration(
+                                            label: 'Email Address (Optional)',
+                                            icon: Icons.mail_outline_rounded,
+                                          ),
+                                          validator: (val) {
+                                            if (val != null &&
+                                                val.trim().isNotEmpty) {
+                                              if (!val.contains('@') ||
+                                                  !val.contains('.')) {
+                                                return 'Enter valid email address';
+                                              }
+                                            }
+                                            return null;
+                                          },
+                                        ),
+                                        const SizedBox(height: 14),
+
+                                        // 4. City * (Tap to Search Pan India)
+                                        InkWell(
+                                          onTap: () =>
+                                              _showCitySearchModal(context),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          child: IgnorePointer(
+                                            child: TextFormField(
+                                              controller: _cityController,
+                                              style: const TextStyle(
+                                                  fontSize: 13,
+                                                  color: Color(0xFF173B2B),
+                                                  fontWeight: FontWeight.bold),
+                                              decoration: _buildInputDecoration(
+                                                label:
+                                                    'City * (Tap to Search Pan India)',
+                                                icon: Icons
+                                                    .location_city_rounded,
+                                                suffixIcon: const Icon(
+                                                    Icons
+                                                        .arrow_drop_down_circle_rounded,
+                                                    color: Color(0xFF064E3B),
+                                                    size: 20),
+                                              ),
+                                              validator: (val) => val == null ||
+                                                      val.trim().isEmpty
+                                                  ? 'Please select your city'
+                                                  : null,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 14),
+
+                                        // 5. State (Automatically fetched based on City)
+                                        TextFormField(
+                                          controller: _stateController,
+                                          readOnly: true,
+                                          style: const TextStyle(
+                                              fontSize: 13,
+                                              color: Color(0xFF064E3B),
+                                              fontWeight: FontWeight.bold),
+                                          decoration: _buildInputDecoration(
+                                            label:
+                                                'State (Automatically fetched)',
+                                            icon: Icons.map_rounded,
+                                            suffixIcon: const Icon(
+                                                Icons.lock_rounded,
+                                                color: Color(0xFF9CA3AF),
+                                                size: 18),
+                                          ).copyWith(
+                                            filled: true,
+                                            fillColor: const Color(0xFFF3F4F6),
+                                          ),
+                                          validator: (val) => val == null ||
+                                                  val.trim().isEmpty
+                                              ? 'State will auto-populate when city is selected'
+                                              : null,
+                                        ),
+                                        const SizedBox(height: 14),
+
+                                        // 6. Travel Agency Name * (Mandatory ONLY if Travel Agent role selected)
+                                        if (_selectedRole ==
+                                            UserRole.travelAgent) ...[
+                                          TextFormField(
+                                            controller: _agencyNameController,
+                                            style: const TextStyle(
+                                                fontSize: 13,
+                                                color: Color(0xFF173B2B)),
+                                            decoration: _buildInputDecoration(
+                                              label: 'Travel Agency Name *',
+                                              icon: Icons
+                                                  .business_center_outlined,
+                                            ),
+                                            validator: (val) => val == null ||
+                                                    val.trim().isEmpty
+                                                ? 'Please enter agency name'
+                                                : null,
+                                          ),
+                                          const SizedBox(height: 14),
+                                        ],
+                                      ] else ...[
+                                        // Mobile Number Field (Login Mode Only)
+                                        TextFormField(
+                                          controller: _mobileEmailController,
+                                          keyboardType: TextInputType.phone,
+                                          inputFormatters: [
+                                            FilteringTextInputFormatter
+                                                .digitsOnly,
+                                          ],
+                                          autofocus: false,
+                                          style: const TextStyle(
+                                              fontSize: 13,
+                                              color: Color(0xFF173B2B)),
+                                          decoration: _buildInputDecoration(
+                                            label: 'Mobile Number *',
+                                            icon: Icons.phone_android_rounded,
                                           ),
                                           validator: (val) =>
-                                              val == null || val.isEmpty
-                                                  ? 'Please enter agency name'
+                                              val == null || val.trim().isEmpty
+                                                  ? 'Please enter mobile number'
                                                   : null,
                                         ),
                                         const SizedBox(height: 14),
                                       ],
-                                    ],
 
-                                    // Mobile or Email Input
-                                    TextFormField(
-                                      controller: _mobileEmailController,
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          color: Color(0xFF173B2B)),
-                                      decoration: _buildInputDecoration(
-                                        label: 'Mobile Number or Email',
-                                        icon: Icons.phone_android_rounded,
-                                      ),
-                                      validator: (val) =>
-                                          val == null || val.isEmpty
-                                              ? 'Please enter mobile or email'
-                                              : null,
-                                    ),
-
-                                    const SizedBox(height: 14),
-
-                                    // Password Input
-                                    TextFormField(
-                                      controller: _passwordController,
-                                      obscureText: _obscurePassword,
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          color: Color(0xFF173B2B)),
-                                      decoration: _buildInputDecoration(
-                                        label: 'Password',
-                                        icon: Icons.lock_outline_rounded,
-                                        suffixIcon: IconButton(
-                                          icon: Icon(
-                                            _obscurePassword
-                                                ? Icons.visibility_off_outlined
-                                                : Icons.visibility_outlined,
-                                            color: const Color(0xFF064E3B),
-                                            size: 20,
+                                      // Password Field
+                                      TextFormField(
+                                        controller: _passwordController,
+                                        obscureText: _obscurePassword,
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            color: Color(0xFF173B2B)),
+                                        decoration: _buildInputDecoration(
+                                          label: _isSignUpMode
+                                              ? 'Password * (At least 8 chars mixed)'
+                                              : 'Password *',
+                                          icon: Icons.lock_outline_rounded,
+                                          suffixIcon: IconButton(
+                                            icon: Icon(
+                                              _obscurePassword
+                                                  ? Icons
+                                                      .visibility_off_outlined
+                                                  : Icons.visibility_outlined,
+                                              color: const Color(0xFF064E3B),
+                                              size: 20,
+                                            ),
+                                            onPressed: () {
+                                              setState(() => _obscurePassword =
+                                                  !_obscurePassword);
+                                            },
                                           ),
-                                          onPressed: () {
-                                            setState(() => _obscurePassword =
-                                                !_obscurePassword);
-                                          },
                                         ),
+                                        validator: (val) {
+                                          if (val == null || val.isEmpty) {
+                                            return 'Please enter password';
+                                          }
+                                          if (_isSignUpMode) {
+                                            if (val.length < 8) {
+                                              return 'Password must be at least 8 characters';
+                                            }
+                                            final hasLetter =
+                                                RegExp(r'[A-Za-z]')
+                                                    .hasMatch(val);
+                                            final hasDigit =
+                                                RegExp(r'\d').hasMatch(val);
+                                            if (!hasLetter || !hasDigit) {
+                                              return 'Password must contain letters and numbers';
+                                            }
+                                          }
+                                          return null;
+                                        },
                                       ),
-                                      validator: (val) =>
-                                          val == null || val.length < 6
-                                              ? 'Password must be at least 6 characters'
-                                              : null,
-                                    ),
 
-                                    if (!_isSignUpMode) ...[
-                                      Align(
-                                        alignment: Alignment.centerRight,
-                                        child: TextButton(
-                                          onPressed: () {},
-                                          child: const Text(
-                                            'Forgot Password?',
-                                            style: TextStyle(
-                                              color: Color(0xFFB45309),
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
+                                      // Live Password Strength Indicator (Sign Up Mode)
+                                      if (_isSignUpMode &&
+                                          _passwordController.text.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        _buildPasswordStrengthIndicator(
+                                            _passwordController.text),
+                                      ],
+
+                                      if (!_isSignUpMode) ...[
+                                        Align(
+                                          alignment: Alignment.centerRight,
+                                          child: TextButton(
+                                            onPressed: () {},
+                                            child: const Text(
+                                              'Forgot Password?',
+                                              style: TextStyle(
+                                                color: Color(0xFFB45309),
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ] else
-                                      const SizedBox(height: 20),
+                                      ] else
+                                        const SizedBox(height: 20),
 
-                                    // Login / Sign Up 3D Metallic Gold Button
-                                    AnimatedTouchCard(
-                                      onTap: _isLoading
-                                          ? () {}
-                                          : _handleLoginSubmit,
-                                      child: SizedBox(
-                                        width: double.infinity,
+                                      // Modern Flat Primary Button (Best UI)
+                                      SizedBox(
                                         height: 50,
-                                        child: ElevatedButton(
-                                          onPressed: _isLoading
-                                              ? null
-                                              : _handleLoginSubmit,
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor:
-                                                const Color(0xFF064E3B),
-                                            foregroundColor: Colors.white,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(14),
+                                        width: double.infinity,
+                                        child: AppButtons.primary(
+                                          text: _isSignUpMode
+                                              ? 'Create Account'
+                                              : 'Login to Portal',
+                                          isLoading: _isLoading,
+                                          borderRadius: 16,
+                                          height: 50,
+                                          onPressed: _handleLoginSubmit,
+                                        ),
+                                      ),
+
+                                      const SizedBox(height: 16),
+
+                                      // Toggle Sign In / Sign Up Mode
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            _isSignUpMode
+                                                ? 'Already have an account?'
+                                                : "Don't have an account?",
+                                            style: const TextStyle(
+                                              color: Color(0xFF64756A),
+                                              fontSize: 13,
                                             ),
-                                            elevation: 4,
-                                            shadowColor: const Color(0xFF064E3B)
-                                                .withOpacity(0.40),
                                           ),
-                                          child: _isLoading
-                                              ? const SizedBox(
-                                                  width: 24,
-                                                  height: 24,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                    color: Color(0xFFD4AF37),
-                                                    strokeWidth: 2.5,
-                                                  ),
-                                                )
-                                              : Row(
-                                                  mainAxisAlignment:
-                                                      MainAxisAlignment.center,
-                                                  children: [
-                                                    Icon(
-                                                      _isSignUpMode
-                                                          ? Icons
-                                                              .how_to_reg_rounded
-                                                          : Icons
-                                                              .login_rounded,
-                                                      color: const Color(
-                                                          0xFFD4AF37),
-                                                      size: 20,
-                                                    ),
-                                                    const SizedBox(width: 8),
-                                                    Text(
-                                                      _isSignUpMode
-                                                          ? 'Create Account'
-                                                          : 'Login to Portal',
-                                                      style: const TextStyle(
-                                                        fontSize: 15.5,
-                                                        fontWeight:
-                                                            FontWeight.bold,
-                                                        letterSpacing: 0.3,
+                                          TextButton(
+                                            onPressed: () {
+                                              setState(() => _isSignUpMode =
+                                                  !_isSignUpMode);
+                                            },
+                                            child: Text(
+                                              _isSignUpMode
+                                                  ? 'Login'
+                                                  : 'Sign Up',
+                                              style: const TextStyle(
+                                                color: Color(0xFF064E3B),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+
+                                      const Divider(
+                                          height: 24, color: Color(0xFFE5E7EB)),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceEvenly,
+                                        children: [
+                                          Flexible(
+                                            child: InkWell(
+                                              onTap: _continueAsGuest,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 4),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: const [
+                                                    Icon(Icons.explore_outlined,
+                                                        color:
+                                                            Color(0xFF064E3B),
+                                                        size: 16),
+                                                    SizedBox(width: 4),
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Explore as Guest',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color:
+                                                              Color(0xFF064E3B),
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                        ),
                                                       ),
                                                     ),
                                                   ],
                                                 ),
-                                        ),
-                                      ),
-                                    ),
-
-                                    const SizedBox(height: 16),
-
-                                    // Toggle Sign In / Sign Up Mode
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          _isSignUpMode
-                                              ? 'Already have an account?'
-                                              : "Don't have an account?",
-                                          style: const TextStyle(
-                                            color: Color(0xFF64756A),
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                        TextButton(
-                                          onPressed: () {
-                                            setState(() => _isSignUpMode =
-                                                !_isSignUpMode);
-                                          },
-                                          child: Text(
-                                            _isSignUpMode ? 'Login' : 'Sign Up',
-                                            style: const TextStyle(
-                                              color: Color(0xFF064E3B),
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.bold,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
+                                          Container(
+                                              width: 1,
+                                              height: 16,
+                                              color: const Color(0xFFE5E7EB)),
+                                          Flexible(
+                                            child: InkWell(
+                                              onTap: () {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                    duration:
+                                                        Duration(seconds: 3),
+                                                    backgroundColor:
+                                                        Color(0xFF064E3B),
+                                                    content: Text(
+                                                      '📱 Connecting to UmrahaGo Support...',
+                                                      style: TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          fontSize: 12),
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 4),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: const [
+                                                    Icon(
+                                                        Icons
+                                                            .support_agent_rounded,
+                                                        color:
+                                                            Color(0xFFB45309),
+                                                        size: 16),
+                                                    SizedBox(width: 4),
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Support Hotline',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color:
+                                                              Color(0xFFB45309),
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
 
-                      const SizedBox(height: 20),
-
-                      // Demo Credentials Info Card
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFF8EB),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFFDE68A)),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.10),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: const [
-                            Icon(Icons.stars_rounded,
-                                color: Color(0xFFD4AF37), size: 20),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Demo Credentials Loaded • Tap Login to Explore Portal',
-                                style: TextStyle(
-                                  color: Color(0xFF78350F),
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
-                    ],
+                        const SizedBox(height: 24),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

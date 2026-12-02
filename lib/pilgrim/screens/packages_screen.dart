@@ -1,15 +1,24 @@
 import 'package:flutter/material.dart';
+import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
 import '../../widgets/package_ai_bot_sheet.dart';
 import '../../widgets/package_comparison_ai_sheet.dart';
+import '../../widgets/shimmer_loading.dart';
 import '../../widgets/umrah_app_bar.dart';
 import 'package_detail_screen.dart';
 
 class PackagesScreen extends StatefulWidget {
   final VoidCallback? onBackTap;
+  final bool isGuest;
+  final Map<String, dynamic>? userData;
 
-  const PackagesScreen({super.key, this.onBackTap});
+  const PackagesScreen({
+    super.key,
+    this.onBackTap,
+    this.isGuest = false,
+    this.userData,
+  });
 
   @override
   State<PackagesScreen> createState() => _PackagesScreenState();
@@ -17,10 +26,41 @@ class PackagesScreen extends StatefulWidget {
 
 class _PackagesScreenState extends State<PackagesScreen> {
   int _currentCategoryIndex = 0;
+  bool _isLoadingPackages = true;
   final PageController _pageController = PageController(initialPage: 0);
   final ScrollController _categoryScrollController = ScrollController();
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _initLoggedInUserSearchCity();
+    _loadLivePackages();
+  }
+
+  void _initLoggedInUserSearchCity() {
+    if (widget.userData != null && widget.userData?['is_guest'] != true) {
+      final cityVal = (widget.userData?['city'] ??
+              widget.userData?['departure_city'] ??
+              widget.userData?['cityVal'] ??
+              '')
+          .toString()
+          .trim();
+      if (cityVal.isNotEmpty) {
+        _searchQuery = cityVal.toLowerCase();
+        _searchController.text = cityVal;
+      }
+    }
+  }
+
+  Future<void> _loadLivePackages() async {
+    setState(() => _isLoadingPackages = true);
+    await ApiService.fetchPackages();
+    if (mounted) {
+      setState(() => _isLoadingPackages = false);
+    }
+  }
 
   final List<Map<String, dynamic>> _categories = [
     {'label': 'All Packages', 'icon': Icons.grid_view_rounded},
@@ -318,7 +358,11 @@ class _PackagesScreenState extends State<PackagesScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Column(
                             children: [
-                              if (filteredList.isEmpty)
+                              if (_isLoadingPackages) ...[
+                                const PackageCardShimmer(),
+                                const PackageCardShimmer(),
+                                const PackageCardShimmer(),
+                              ] else if (filteredList.isEmpty)
                                 Container(
                                   padding: const EdgeInsets.all(24),
                                   margin: const EdgeInsets.symmetric(vertical: 20),
@@ -553,6 +597,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
             builder: (context) => PackageDetailScreen(
               packageItem: item,
               allPackagesList: _packagesList,
+              isGuest: widget.isGuest,
             ),
           ),
         );
@@ -593,7 +638,9 @@ class _PackagesScreenState extends State<PackagesScreen> {
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) {
                             return Image.network(
-                              (item['imageUrl'] ?? '').toString(),
+                              ApiService.getImageUrl(
+                                  (item['cover_image_url'] ?? item['imageUrl'])
+                                      ?.toString()),
                               fit: BoxFit.cover,
                               errorBuilder: (context, error, stackTrace) {
                                 return Container(
@@ -833,6 +880,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
                                   builder: (context) => PackageDetailScreen(
                                     packageItem: item,
                                     allPackagesList: _packagesList,
+                                    isGuest: widget.isGuest,
                                   ),
                                 ),
                               );
