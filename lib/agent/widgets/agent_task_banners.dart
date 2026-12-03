@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../widgets/animated_touch_card.dart';
 
-/// Today's Task Clean Panel Widget
+/// Today's Task Panel with Dark Header & Watermark Sub-Cards
 class TodaysTaskBannerCard extends StatelessWidget {
   final VoidCallback? onCallbacksTap;
   final VoidCallback? onActionDocsTap;
@@ -24,75 +24,94 @@ class TodaysTaskBannerCard extends StatelessWidget {
         border: Border.all(color: const Color(0xFF86EFAC), width: 1.2),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF10B981).withValues(alpha: 0.06),
-            blurRadius: 8,
-            offset: const Offset(0, 2.5),
+            color: const Color(0xFF10B981).withValues(alpha: 0.08),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8.5),
+      padding: const EdgeInsets.all(10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Section Header: Icon + Title + Total Task Pill
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFDCFCE7),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(
-                        Icons.event_available_rounded,
-                        color: Color(0xFF15803D),
-                        size: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        "Today's Tasks",
-                        style: TextStyle(
-                          color: Color(0xFF0F172A),
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
+          // Section Header Title Row with Dark Green Background & White Text
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF059669), Color(0xFF047857)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x22059669),
+                  blurRadius: 4,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.20),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.event_available_rounded,
+                          color: Colors.white,
+                          size: 15,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-
-              // Total Tasks Count Pill
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF0FDF4),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFBBF7D0)),
-                ),
-                child: const Text(
-                  '20 Total',
-                  style: TextStyle(
-                    color: Color(0xFF15803D),
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.bold,
+                      const SizedBox(width: 8),
+                      const Text(
+                        "Today's Tasks",
+                        style: TextStyle(
+                          color: Colors.white, // Dark Header with White Text
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 6),
+
+                // Total Tasks Count Pill Badge
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.35)),
+                  ),
+                  child: const Text(
+                    '20 Total',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
 
           const SizedBox(height: 8),
 
-          // 3 Short & Sweet Interactive Sub-Task Cards
+          // 3 Sub-Task Cards with Text Above Numbers & Watermark Icons
           Row(
             children: [
               // Sub-task 1: Call-backs
@@ -151,7 +170,7 @@ class TodaysTaskBannerCard extends StatelessWidget {
   }
 }
 
-/// Action Required Clean Panel Widget
+/// Action Required Panel with Dark Amber Header & Watermark Sub-Cards
 class ActionRequiredBannerCard extends StatelessWidget {
   final VoidCallback? onPendingTap;
   final VoidCallback? onActionTap;
@@ -174,75 +193,94 @@ class ActionRequiredBannerCard extends StatelessWidget {
         border: Border.all(color: const Color(0xFFFDBA74), width: 1.2),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFFF59E0B).withValues(alpha: 0.06),
-            blurRadius: 8,
-            offset: const Offset(0, 2.5),
+            color: const Color(0xFFF59E0B).withValues(alpha: 0.08),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8.5),
+      padding: const EdgeInsets.all(10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Section Header: Icon + Title + Priority Pill
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFEF3C7),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(
-                        Icons.bolt_rounded,
-                        color: Color(0xFFD97706),
-                        size: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'Action Required',
-                        style: TextStyle(
-                          color: Color(0xFF0F172A),
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
+          // Section Header Title Row with Dark Amber Background & White Text
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFFD97706), Color(0xFFB45309)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x22D97706),
+                  blurRadius: 4,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.20),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.bolt_rounded,
+                          color: Colors.white,
+                          size: 15,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-
-              // Priority Items Pill
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFFBEB),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFFDE68A)),
-                ),
-                child: const Text(
-                  '25 Priority',
-                  style: TextStyle(
-                    color: Color(0xFFB45309),
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.bold,
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Action Required',
+                        style: TextStyle(
+                          color: Colors.white, // Dark Header with White Text
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 6),
+
+                // Priority Items Pill Badge
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.35)),
+                  ),
+                  child: const Text(
+                    '25 Priority',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
 
           const SizedBox(height: 8),
 
-          // 3 Short & Sweet Interactive Sub-Task Cards
+          // 3 Sub-Task Cards with Text Above Numbers & Watermark Icons
           Row(
             children: [
               // Sub-task 1: Pending
@@ -301,6 +339,7 @@ class ActionRequiredBannerCard extends StatelessWidget {
   }
 }
 
+/// Sub-Task Card with Text Above Number & Semi-Transparent Watermark Icon
 class _TaskSubItemCard extends StatelessWidget {
   final String title;
   final String count;
@@ -329,11 +368,11 @@ class _TaskSubItemCard extends StatelessWidget {
     return AnimatedTouchCard(
       onTap: onTap ?? () {},
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        height: 72,
         decoration: BoxDecoration(
           color: bgColor,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: borderColor, width: 1.0),
+          border: Border.all(color: borderColor, width: 1.1),
           boxShadow: [
             BoxShadow(
               color: iconColor.withValues(alpha: 0.05),
@@ -342,64 +381,66 @@ class _TaskSubItemCard extends StatelessWidget {
             ),
           ],
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.center,
+        child: Stack(
           children: [
-            // Centered Compact Circle Icon Sphere
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black12,
-                    blurRadius: 2,
-                    offset: Offset(0, 1),
+            // Center-Right Semi-Transparent Watermark Icon (like Active Package Overview)
+            Positioned(
+              right: 2,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Opacity(
+                  opacity: 0.16,
+                  child: Icon(icon, size: 34, color: iconColor),
+                ),
+              ),
+            ),
+
+            // Center Column: Text ABOVE the Numbers
+            Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // 1. Text / Title Tag Badge ABOVE the Number
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 5.5, vertical: 1.8),
+                    decoration: BoxDecoration(
+                      color: badgeColor,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: badgeTextColor,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 4),
+
+                  // 2. Large Number / Count BELOW the Text
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      count,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontSize: 21,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.1,
+                      ),
+                    ),
                   ),
                 ],
-              ),
-              child: Icon(icon, color: iconColor, size: 15),
-            ),
-
-            const SizedBox(height: 3),
-
-            // Centered Count Number
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                count,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.1,
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 2),
-
-            // Centered Title Tag Badge
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-              decoration: BoxDecoration(
-                color: badgeColor,
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: badgeTextColor,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
               ),
             ),
           ],

@@ -4,7 +4,6 @@ import '../../theme/app_theme.dart';
 import '../../widgets/crescent_mosque_logo.dart';
 import '../../widgets/shimmer_loading.dart';
 import '../../widgets/staggered_animated_item.dart';
-import '../../widgets/umrah_app_bar.dart';
 import '../widgets/agent_dashboard_header.dart';
 import '../widgets/agent_glass_metric_card.dart';
 import '../widgets/agent_new_booking_modal.dart';
@@ -193,255 +192,251 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen>
       return _buildAgentLoginView();
     }
 
-    final bodyContent = Container(
-      width: double.infinity,
-      color: AppColors.background,
-      child: SingleChildScrollView(
+    final topPadding = MediaQuery.of(context).padding.top;
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 0. Live Agent Greeting Banner (Staggered Animation)
-            StaggeredAnimatedItem(
-              index: 0,
-              child: AgentGreetingBanner(agentName: _liveAgentName),
+        slivers: [
+          // 1. Collapsible & Sticky Glassmorphism Header Bar (Pushed below top safe area status bar)
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: AgentDashboardSliverHeaderDelegate(
+              agentName: _liveAgentName,
+              topPadding: topPadding,
+              notificationCount: 3,
+              onNotificationTap: () {},
             ),
+          ),
 
-            const SizedBox(height: 16),
-
-            // 1. Section Title: Active Package Overview + LIVE Tag
-            StaggeredAnimatedItem(
-              index: 1,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          // 2. Dashboard Body Content
+          SliverToBoxAdapter(
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.layers_rounded,
-                          color: Color(0xFF16A34A), size: 22),
-                      const SizedBox(width: 6),
-                      Container(
-                        height: 18,
-                        width: 2.5,
-                        color: const Color(0xFFD4AF37),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text(
-                        'Active Package Overview',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Animated3DLiveTag(),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            // 2. THREE Sleek Pastel Glass Metric Cards
-            StaggeredAnimatedItem(
-              index: 2,
-              child: _isLoadingAgentData
-                  ? const AgentMetricsShimmer()
-                  : Row(
+                  // 1. Section Title: Active Package Overview + LIVE Tag
+                  StaggeredAnimatedItem(
+                    index: 0,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        // Card 1: Enquiries (Sky Blue Pastel)
-                        Expanded(
-                          child: AgentGlassMetricCard(
-                            title: 'Enquiries',
-                            value: _openEnquiriesCount.toString(),
-                            icon: Icons.mail_outline_rounded,
-                            titleColor: const Color(0xFF0369A1),
-                            bgGradientColors: const [
-                              Color(0xFFE0F2FE),
-                              Color(0xFFEFF6FF),
-                            ],
-                            borderColor: const Color(0xFF93C5FD),
-                            onTap: () => _showEnquiriesModal(context),
-                          ),
+                        Row(
+                          children: [
+                            const Icon(Icons.layers_rounded,
+                                color: Color(0xFF16A34A), size: 22),
+                            const SizedBox(width: 6),
+                            Container(
+                              height: 18,
+                              width: 2.5,
+                              color: const Color(0xFFD4AF37),
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'Active Package Overview',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
+                        const Animated3DLiveTag(),
+                      ],
+                    ),
+                  ),
 
-                        // Card 2: Leads (Warm Yellow Pastel)
-                        Expanded(
-                          child: AgentGlassMetricCard(
-                            title: 'Leads',
-                            value: _leadsList.isNotEmpty
-                                ? _leadsList.length.toString()
-                                : '86',
-                            icon: Icons.groups_outlined,
-                            titleColor: const Color(0xFFB45309),
-                            bgGradientColors: const [
-                              Color(0xFFFEF3C7),
-                              Color(0xFFFFFBEB),
+                  const SizedBox(height: 12),
+
+                  // 2. THREE Sleek Pastel Glass Metric Cards
+                  StaggeredAnimatedItem(
+                    index: 1,
+                    child: _isLoadingAgentData
+                        ? const AgentMetricsShimmer()
+                        : Row(
+                            children: [
+                              // Card 1: Enquiries
+                              Expanded(
+                                child: AgentGlassMetricCard(
+                                  title: 'Enquiries',
+                                  value: _openEnquiriesCount.toString(),
+                                  icon: Icons.mail_outline_rounded,
+                                  titleColor: const Color(0xFF0369A1),
+                                  bgGradientColors: const [
+                                    Color(0xFFE0F2FE),
+                                    Color(0xFFEFF6FF),
+                                  ],
+                                  borderColor: const Color(0xFF93C5FD),
+                                  onTap: () => _showEnquiriesModal(context),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+
+                              // Card 2: Leads
+                              Expanded(
+                                child: AgentGlassMetricCard(
+                                  title: 'Leads',
+                                  value: _leadsList.isNotEmpty
+                                      ? _leadsList.length.toString()
+                                      : '86',
+                                  icon: Icons.groups_outlined,
+                                  titleColor: const Color(0xFFB45309),
+                                  bgGradientColors: const [
+                                    Color(0xFFFEF3C7),
+                                    Color(0xFFFFFBEB),
+                                  ],
+                                  borderColor: const Color(0xFFFDE68A),
+                                  onTap: () => _showAllLeadsModal(context),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+
+                              // Card 3: Bookings
+                              Expanded(
+                                child: AgentGlassMetricCard(
+                                  title: 'Bookings',
+                                  value: _bookingsList.isNotEmpty
+                                      ? _bookingsList.length.toString()
+                                      : _activeBookingsCount.toString(),
+                                  icon: Icons.calendar_month_outlined,
+                                  titleColor: const Color(0xFF15803D),
+                                  bgGradientColors: const [
+                                    Color(0xFFDCFCE7),
+                                    Color(0xFFF0FDF4),
+                                  ],
+                                  borderColor: const Color(0xFF86EFAC),
+                                  onTap: () => _showAllBookingsModal(context),
+                                ),
+                              ),
                             ],
-                            borderColor: const Color(0xFFFDE68A),
-                            onTap: () => _showAllLeadsModal(context),
                           ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 3. Today's Task Green Banner Card
+                  StaggeredAnimatedItem(
+                    index: 2,
+                    child: TodaysTaskBannerCard(
+                      onCallbacksTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AgentCallbacksScreen(
+                                userData: widget.userData),
+                          ),
+                        );
+                      },
+                      onActionDocsTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AgentActionDocsScreen(
+                                userData: widget.userData),
+                          ),
+                        );
+                      },
+                      onPaymentDueTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AgentPaymentDueScreen(
+                                userData: widget.userData),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 4. Action Required Orange Banner Card
+                  StaggeredAnimatedItem(
+                    index: 3,
+                    child: ActionRequiredBannerCard(
+                      onPendingTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AgentPendingFollowupsScreen(
+                                userData: widget.userData),
+                          ),
+                        );
+                      },
+                      onActionTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AgentActionRequiredScreen(
+                                userData: widget.userData),
+                          ),
+                        );
+                      },
+                      onOverdueTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AgentOverdueScreen(
+                                userData: widget.userData),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 5. Create Package & New Booking Action Cards
+                  StaggeredAnimatedItem(
+                    index: 4,
+                    child: Row(
+                      children: [
+                        // Action 1: Create Package
+                        AgentQuickActionButton(
+                          title: 'Create Package',
+                          icon: Icons.add_rounded,
+                          bgColor: const Color(0xFFE8F2EC),
+                          textColor: const Color(0xFF064E3B),
+                          iconColor: const Color(0xFF064E3B),
+                          borderColor: const Color(0xFF86EFAC),
+                          onTap: () => _showCreatePackageModal(context),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 10),
 
-                        // Card 3: Bookings (Mint Green Pastel)
-                        Expanded(
-                          child: AgentGlassMetricCard(
-                            title: 'Bookings',
-                            value: _bookingsList.isNotEmpty
-                                ? _bookingsList.length.toString()
-                                : _activeBookingsCount.toString(),
-                            icon: Icons.calendar_month_outlined,
-                            titleColor: const Color(0xFF15803D),
-                            bgGradientColors: const [
-                              Color(0xFFDCFCE7),
-                              Color(0xFFF0FDF4),
-                            ],
-                            borderColor: const Color(0xFF86EFAC),
-                            onTap: () => _showAllBookingsModal(context),
-                          ),
+                        // Action 2: New Booking
+                        AgentQuickActionButton(
+                          title: 'New Booking',
+                          icon: Icons.confirmation_number_rounded,
+                          bgColor: const Color(0xFFFEF3C7),
+                          textColor: const Color(0xFFB45309),
+                          iconColor: const Color(0xFFD97706),
+                          borderColor: const Color(0xFFFDE68A),
+                          onTap: () => showAgentNewBookingModal(context),
                         ),
                       ],
                     ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // 3. Today's Task Green Banner Card
-            StaggeredAnimatedItem(
-              index: 3,
-              child: TodaysTaskBannerCard(
-                onCallbacksTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          AgentCallbacksScreen(userData: widget.userData),
-                    ),
-                  );
-                },
-                onActionDocsTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          AgentActionDocsScreen(userData: widget.userData),
-                    ),
-                  );
-                },
-                onPaymentDueTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          AgentPaymentDueScreen(userData: widget.userData),
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // 4. Action Required Orange Banner Card
-            StaggeredAnimatedItem(
-              index: 4,
-              child: ActionRequiredBannerCard(
-                onPendingTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => AgentPendingFollowupsScreen(
-                          userData: widget.userData),
-                    ),
-                  );
-                },
-                onActionTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          AgentActionRequiredScreen(userData: widget.userData),
-                    ),
-                  );
-                },
-                onOverdueTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          AgentOverdueScreen(userData: widget.userData),
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // 5. Create Package & New Booking Action Cards
-            StaggeredAnimatedItem(
-              index: 5,
-              child: Row(
-                children: [
-                  // Action 1: Create Package (Fresh Soft Mint)
-                  AgentQuickActionButton(
-                    title: 'Create Package',
-                    icon: Icons.add_rounded,
-                    bgColor: const Color(0xFFE8F2EC),
-                    textColor: const Color(0xFF064E3B),
-                    iconColor: const Color(0xFF064E3B),
-                    borderColor: const Color(0xFF86EFAC),
-                    onTap: () => _showCreatePackageModal(context),
                   ),
-                  const SizedBox(width: 10),
 
-                  // Action 2: New Booking (Warm Amber Gold)
-                  AgentQuickActionButton(
-                    title: 'New Booking',
-                    icon: Icons.confirmation_number_rounded,
-                    bgColor: const Color(0xFFFEF3C7),
-                    textColor: const Color(0xFFB45309),
-                    iconColor: const Color(0xFFD97706),
-                    borderColor: const Color(0xFFFDE68A),
-                    onTap: () => showAgentNewBookingModal(context),
+                  const SizedBox(height: 18),
+
+                  // 6. Top Packages Section
+                  StaggeredAnimatedItem(
+                    index: 5,
+                    child: TopPackagesByBookingsSection(
+                        agentTopPackages: _agentTopPackages),
                   ),
+
+                  const SizedBox(height: 80),
                 ],
               ),
             ),
-
-            const SizedBox(height: 18),
-
-            // 6. Top Packages (by Bookings) Section
-            StaggeredAnimatedItem(
-              index: 6,
-              child: TopPackagesByBookingsSection(
-                  agentTopPackages: _agentTopPackages),
-            ),
-
-            const SizedBox(height: 80), // Space for floating nav bar
-          ],
-        ),
+          ),
+        ],
       ),
-    );
-
-    return Column(
-      children: [
-        // Shared Modern Light Green Header with Agent Info
-        UmrahAppBar(
-          currentLocation: 'Bengaluru, India',
-          onLocationTap: () {},
-          onNotificationTap: () {},
-          notificationCount: 3,
-          isAgentMode: true,
-        ),
-
-        // Main Body Content
-        Expanded(child: bodyContent),
-      ],
     );
   }
 

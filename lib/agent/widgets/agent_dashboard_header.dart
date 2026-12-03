@@ -1,5 +1,218 @@
 import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/crescent_mosque_logo.dart';
+
+/// Sliver Persistent Delegate for Collapsible Greeting Card & Sticky UmrahaGo App Bar
+class AgentDashboardSliverHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final String agentName;
+  final double topPadding;
+  final VoidCallback? onNotificationTap;
+  final int notificationCount;
+
+  AgentDashboardSliverHeaderDelegate({
+    required this.agentName,
+    required this.topPadding,
+    this.onNotificationTap,
+    this.notificationCount = 3,
+  });
+
+  @override
+  double get maxExtent => 193.0 + topPadding;
+
+  @override
+  double get minExtent => 58.0 + topPadding;
+
+  @override
+  Widget build(
+      BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final totalRange = maxExtent - minExtent;
+    final percent = (shrinkOffset / (totalRange > 0 ? totalRange : 1.0)).clamp(0.0, 1.0);
+
+    return Container(
+      color: const Color(0xFFFAF7F2), // Warm Cream Ivory Surface
+      child: Stack(
+        children: [
+          // 1. Collapsible Assalamu Alaikum Banner (Positioned below top app bar, shrinks & fades out)
+          Positioned(
+            top: 58.0 + topPadding,
+            left: 10,
+            right: 10,
+            height: (135.0 * (1.0 - percent)).clamp(0.0, 135.0),
+            child: Opacity(
+              opacity: (1.0 - percent * 1.6).clamp(0.0, 1.0),
+              child: SingleChildScrollView(
+                physics: const NeverScrollableScrollPhysics(),
+                child: AgentGreetingBanner(agentName: agentName),
+              ),
+            ),
+          ),
+
+          // 2. Fixed & Sticky UmrahaGo App Bar (Pinned at top)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 58.0 + topPadding,
+            child: Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFFFAF7F2).withValues(alpha: 0.96),
+                border: Border(
+                  bottom: BorderSide(
+                    color: percent > 0.8
+                        ? const Color(0xFFE5D5C5)
+                        : Colors.transparent,
+                    width: 1.0,
+                  ),
+                ),
+              ),
+              padding: EdgeInsets.only(
+                top: topPadding > 0 ? topPadding : 4,
+                bottom: 6,
+                left: 12,
+                right: 12,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // Left: Hamburger Menu Icon in Circle
+                  InkWell(
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          backgroundColor: AppColors.primary,
+                          content: Text('Menu Opened'),
+                        ),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFFE8DCCB)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.03),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.menu_rounded,
+                        color: Color(0xFF064E3B),
+                        size: 20,
+                      ),
+                    ),
+                  ),
+
+                  // Center: Crescent Mosque Logo + UmrahaGO Agent Title
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CrescentMosqueLogo(size: 32),
+                      const SizedBox(width: 6),
+                      RichText(
+                        text: const TextSpan(
+                          children: [
+                            TextSpan(
+                              text: 'UmrahaGO ',
+                              style: TextStyle(
+                                color: Color(0xFF064E3B), // Deep Emerald
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                            TextSpan(
+                              text: 'Agent',
+                              style: TextStyle(
+                                color: Color(0xFFB45309), // Warm Metallic Gold
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  // Right: Bell Notification Icon with Red Badge Count
+                  InkWell(
+                    onTap: onNotificationTap,
+                    borderRadius: BorderRadius.circular(20),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFFE8DCCB)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.03),
+                                blurRadius: 4,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.notifications_none_rounded,
+                            color: Color(0xFF064E3B),
+                            size: 20,
+                          ),
+                        ),
+                        if (notificationCount > 0)
+                          Positioned(
+                            right: 0,
+                            top: 0,
+                            child: Container(
+                              padding: const EdgeInsets.all(3.5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDC2626),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 1.5),
+                              ),
+                              constraints: const BoxConstraints(
+                                minWidth: 15,
+                                minHeight: 15,
+                              ),
+                              child: Text(
+                                '$notificationCount',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant AgentDashboardSliverHeaderDelegate oldDelegate) {
+    return oldDelegate.agentName != agentName ||
+        oldDelegate.topPadding != topPadding ||
+        oldDelegate.notificationCount != notificationCount;
+  }
+}
 
 /// Glassmorphism Greeting Banner for Agent Dashboard
 class AgentGreetingBanner extends StatelessWidget {
@@ -33,19 +246,19 @@ class AgentGreetingBanner extends StatelessWidget {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: const Color(0xFFFAF7F2), // Warm Creamy Ivory
-        borderRadius: BorderRadius.circular(22),
+        color: const Color(0xFFFAF7F2),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: const Color(0xFFE5D5C5), width: 1.2),
         boxShadow: [
           BoxShadow(
             color: AppColors.primary.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
             // Background Image Overlay on Right Side
@@ -53,7 +266,7 @@ class AgentGreetingBanner extends StatelessWidget {
               right: 0,
               top: 0,
               bottom: 0,
-              width: 175,
+              width: 165,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -82,66 +295,74 @@ class AgentGreetingBanner extends StatelessWidget {
 
             // Left Greeting Content Column
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Verified Partner Badge
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFF86EFAC)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: const [
-                        Icon(Icons.verified_rounded,
-                            color: Color(0xFF15803D), size: 12),
-                        SizedBox(width: 4),
-                        Text(
-                          'Verified Agency Partner',
-                          style: TextStyle(
-                            color: Color(0xFF15803D),
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.bold,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: SingleChildScrollView(
+                physics: const NeverScrollableScrollPhysics(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDCFCE7),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF86EFAC)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: const [
+                          Icon(Icons.verified_rounded,
+                              color: Color(0xFF15803D), size: 11.5),
+                          SizedBox(width: 4),
+                          Text(
+                            'Verified Agency Partner',
+                            style: TextStyle(
+                              color: Color(0xFF15803D),
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
+                    const SizedBox(height: 6),
 
-                  const Text(
-                    'Assalamu Alaikum,',
-                    style: TextStyle(
-                      color: Color(0xFF475569),
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
+                    const Text(
+                      'Assalamu Alaikum,',
+                      style: TextStyle(
+                        color: Color(0xFF475569),
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    agentName,
-                    style: const TextStyle(
-                      color: Color(0xFF0F172A),
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.2,
+                    const SizedBox(height: 1),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        agentName,
+                        style: const TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Here\'s your business overview for $monthShort $currentYear',
-                    style: const TextStyle(
-                      color: Color(0xFF475569),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
+                    const SizedBox(height: 4),
+                    Text(
+                      'Here\'s your business overview for $monthShort $currentYear',
+                      style: const TextStyle(
+                        color: Color(0xFF475569),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
