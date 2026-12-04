@@ -44,3 +44,4 @@ class UmrahaGoApp extends StatelessWidget {
       home: const SplashScreen(),
     );
   }
+}

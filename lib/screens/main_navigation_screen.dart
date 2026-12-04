@@ -221,36 +221,36 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  // Floating Bottom Navigation Bar (5 Items for Pilgrim, 4 Items for Agent)
+  // Full-Width Edge-To-Edge Glassy Bottom Navigation Bar (Frosted Translucent Glass)
   Widget _buildRoundedSquareBottomNavBar(bool isAgent) {
     final items = isAgent ? _getAgentNavItems() : _getPilgrimNavItems();
     final itemCount = items.length;
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.only(left: 16, right: 16, bottom: 12, top: 4),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              height: 66,
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.88),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: Colors.white.withOpacity(0.9),
-                  width: 1.2,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primary.withOpacity(0.12),
-                    blurRadius: 16,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.78), // Ultra Translucent Frosted Glass
+            border: Border(
+              top: BorderSide(
+                color: Colors.white.withValues(alpha: 0.95), // Glassy top rim highlight
+                width: 1.2,
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primary.withValues(alpha: 0.08),
+                blurRadius: 18,
+                offset: const Offset(0, -4),
+              ),
+            ],
+          ),
+          child: SafeArea(
+            top: false,
+            child: Container(
+              height: 62,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final totalWidth = constraints.maxWidth;

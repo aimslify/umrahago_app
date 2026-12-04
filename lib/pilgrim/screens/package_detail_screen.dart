@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../theme/app_theme.dart';
 import '../../services/api_service.dart';
 import '../../widgets/login_prompt_sheet.dart';
 import '../../widgets/package_comparison_ai_sheet.dart';
@@ -137,66 +138,88 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         ? widget.allPackagesList!
         : _fallbackPackagesList;
 
-    final title = (item['title'] ?? 'Umrah Package').toString();
+    final String title = (item['title'] ?? item['package_name'] ?? 'Premium Umrah – Dec Batch').toString();
+    final String agencyName = (item['agency_name'] ?? item['agencyName'] ?? item['agency'] ?? 'Noor Travels Bangalore').toString();
+    
+    final String durationDays = (item['duration_days'] ?? item['durationDays'] ?? item['duration'] ?? '15').toString().replaceAll(RegExp(r'[^0-9]'), '');
+    final int totalDays = int.tryParse(durationDays) ?? 15;
+    final int makDays = int.tryParse((item['makkah_days'] ?? item['makkahDays'] ?? item['makkahNights'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 7;
+    final int madDays = int.tryParse((item['madinah_days'] ?? item['madinahDays'] ?? item['madinahNights'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 7;
 
-    final rawPrice = item['price'];
-    String price = '₹79,999';
-    if (rawPrice != null) {
-      if (rawPrice is num) {
-        price =
-            '₹${rawPrice.toInt().toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]},')}';
+    final String depDate = (item['departure_date'] ?? item['departureDate'] ?? '20 Dec 2026').toString();
+    final String retDate = (item['return_date'] ?? item['returnDate'] ?? '03 Jan 2027').toString();
+
+    final String seats = (item['available_seats'] ?? item['availableSeats'] ?? item['availableSeatsCount'] ?? '24').toString();
+    final String rating = (item['rating'] ?? '4.8').toString();
+    final String reviewsCount = (item['reviews_count'] ?? item['reviewsCount'] ?? '312').toString();
+    final String bookedCount = (item['pilgrims_booked'] ?? item['pilgrimsBooked'] ?? '256+').toString();
+
+    final String city = (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai').toString();
+    final String state = (item['departureState'] ?? item['departure_state'] ?? 'Maharashtra').toString();
+    final String category = (item['category'] ?? 'Standard').toString();
+
+    String formatIndianCurrency(dynamic priceVal) {
+      if (priceVal == null) return '₹ 1,28,000';
+      double numVal = 0.0;
+      if (priceVal is num) {
+        numVal = priceVal.toDouble();
       } else {
-        price = rawPrice.toString().startsWith('₹')
-            ? rawPrice.toString()
-            : '₹${rawPrice.toString()}';
+        numVal = double.tryParse(
+                priceVal.toString().replaceAll(RegExp(r'[^0-9.]'), '')) ??
+            128000.0;
       }
+
+      final int valInt = numVal.round();
+      final String digits = valInt.toString();
+
+      if (digits.length <= 3) {
+        return '₹ $digits';
+      }
+
+      String lastThree = digits.substring(digits.length - 3);
+      String otherDigits = digits.substring(0, digits.length - 3);
+
+      String formattedOther = '';
+      while (otherDigits.length > 2) {
+        formattedOther =
+            ',${otherDigits.substring(otherDigits.length - 2)}$formattedOther';
+        otherDigits = otherDigits.substring(0, otherDigits.length - 2);
+      }
+      formattedOther = '$otherDigits$formattedOther';
+
+      return '₹ $formattedOther,$lastThree';
     }
 
-    final seats = (item['availableSeatsCount'] ??
-            item['available_seats'] ??
-            '10')
-        .toString();
-    final location = (item['location'] ?? 'Makkah • Madinah').toString();
-    final city = (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai')
-        .toString();
-    final state =
-        (item['departureState'] ?? item['departure_state'] ?? 'Maharashtra')
-            .toString();
-    final category = (item['category'] ?? 'Standard').toString();
-    final badgeColor = (item['badgeBgColor'] ?? const Color(0xFFD97706)) as Color;
+    final String priceStr = formatIndianCurrency(item['price']);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB),
+      backgroundColor: AppColors.background, // Warm Creamy Ivory (#FAF7F2)
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
-          // App Bar with Image Banner
+          // Creamy Warm Ivory Header App Bar (Stays Creamy When Scrolled)
           SliverAppBar(
-            expandedHeight: 250,
             pinned: true,
-            backgroundColor: const Color(0xFF0B3B2C),
-            leading: IconButton(
-              icon: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: const BoxDecoration(
-                  color: Colors.black45,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.arrow_back, color: Colors.white, size: 20),
+            backgroundColor: AppColors.background, // Warm Creamy Ivory (#FAF7F2)
+            surfaceTintColor: Colors.transparent, // Prevents scrolled-under color shift
+            scrolledUnderElevation: 0, // Keeps exact same creamy background when scrolled
+            elevation: 0,
+            title: Text(
+              title,
+              style: const TextStyle(
+                color: Color(0xFF064E3B), // Deep Emerald Text
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
               ),
+            ),
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back, color: Color(0xFF064E3B), size: 20),
               onPressed: () => Navigator.pop(context),
             ),
             actions: [
               IconButton(
-                icon: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: const BoxDecoration(
-                    color: Colors.black45,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.share_outlined,
-                      color: Colors.white, size: 20),
-                ),
+                icon: const Icon(Icons.share_outlined,
+                    color: Color(0xFF064E3B), size: 20),
                 onPressed: () {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
@@ -209,20 +232,12 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                 },
               ),
               IconButton(
-                icon: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: const BoxDecoration(
-                    color: Colors.black45,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    _isFavorite
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    color:
-                        _isFavorite ? const Color(0xFFDC2626) : Colors.white,
-                    size: 20,
-                  ),
+                icon: Icon(
+                  _isFavorite
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  color: _isFavorite ? const Color(0xFFEF4444) : const Color(0xFF064E3B),
+                  size: 20,
                 ),
                 onPressed: () {
                   if (widget.isGuest) {
@@ -240,81 +255,419 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                 },
               ),
             ],
-            flexibleSpace: FlexibleSpaceBar(
-              background: Stack(
-                fit: StackFit.expand,
+          ),
+
+          // 1. Header Info (Title, Agency, Rating)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0, bottom: 12.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Image.asset(
-                    (item['imageAsset'] ?? '').toString(),
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) {
-                      return Image.network(
-                        (item['imageUrl'] ?? '').toString(),
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            Container(color: const Color(0xFF0B3B2C)),
-                      );
-                    },
-                  ),
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          Colors.transparent,
-                          Colors.black.withOpacity(0.75),
-                        ],
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                      ),
+                  // 1. PACKAGE TITLE
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Color(0xFF0F172A),
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.3,
+                      height: 1.2,
                     ),
                   ),
 
-                  // Category & Verified Badge Overlays
-                  Positioned(
-                    bottom: 16,
-                    left: 16,
-                    right: 16,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: badgeColor,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            category.toUpperCase(),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
+                  const SizedBox(height: 4),
+
+                  // 2. AGENCY NAME WITH BLUE VERIFIED CHECKMARK
+                  Row(
+                    children: [
+                      Text(
+                        'by $agencyName',
+                        style: const TextStyle(
+                          color: Color(0xFF334155),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFFDE68A)),
-                          ),
+                      ),
+                      const SizedBox(width: 5),
+                      const Icon(
+                        Icons.verified_rounded,
+                        color: Color(0xFF2563EB), // Bright Blue Checkmark
+                        size: 16,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // 2. ELEGANT DURATION & DATES CARD
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.03),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  children: [
+                    // ROW 1: 3 COLUMNS (DURATION, MAKKAH, MADINA)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // COLUMN 1: DURATION
+                        Expanded(
                           child: Row(
-                            children: const [
-                              Icon(Icons.verified_rounded,
-                                  color: Color(0xFFD97706), size: 14),
-                              SizedBox(width: 4),
-                              Text(
-                                'Verified Package',
-                                style: TextStyle(
-                                  color: Color(0xFFB45309),
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.bold,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF3E8FF),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.calendar_month_rounded,
+                                  color: Color(0xFF6D28D9),
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Duration',
+                                      style: TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '$totalDays Days',
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
+                          ),
+                        ),
+
+                        Container(height: 26, width: 1, color: const Color(0xFFE2E8F0)),
+                        const SizedBox(width: 4),
+
+                        // COLUMN 2: MAKKAH STAY
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.mosque_rounded,
+                                  color: Color(0xFFD97706),
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Makkah',
+                                      style: TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '$makDays Days',
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        Container(height: 26, width: 1, color: const Color(0xFFE2E8F0)),
+                        const SizedBox(width: 4),
+
+                        // COLUMN 3: MADINA STAY
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFD1FAE5),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.location_city_rounded,
+                                  color: Color(0xFF059669),
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Madina',
+                                      style: TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '$madDays Days',
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 10.0),
+                      child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                    ),
+
+                    // ROW 2: 2 CENTERED COLUMNS (DEPARTURE & ARRIVAL)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Departure
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.flight_takeoff_rounded,
+                                  color: Color(0xFFD97706),
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Departure',
+                                      style: TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      depDate,
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        Container(height: 26, width: 1, color: const Color(0xFFE2E8F0)),
+                        const SizedBox(width: 4),
+
+                        // Arrival
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFD1FAE5),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.flight_land_rounded,
+                                  color: Color(0xFF059669),
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Arrival',
+                                      style: TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      retDate,
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // 3. SINGLE ROW: PRICE (LEFT) & SEATS LEFT BADGE (RIGHT) WITH NO BG
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 12.0, bottom: 8.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // LEFT SIDE: Single Line Price Text
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        priceStr,
+                        style: const TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 26,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        '/ per person',
+                        style: TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  // RIGHT SIDE: Soft Green Seats Left Badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7), // Soft mint green
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFBBF7D0), width: 1.2),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.airline_seat_recline_normal_rounded,
+                          color: Color(0xFF15803D),
+                          size: 17,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '$seats seats left',
+                          style: const TextStyle(
+                            color: Color(0xFF15803D),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
@@ -325,224 +678,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ),
           ),
 
-          // Main Package Details Content
+          // 4. REST OF PACKAGE DETAILS CONTENT
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.all(16.0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Title & Rating
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            color: Color(0xFF111827),
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            Icon(Icons.star_rounded,
-                                color: Color(0xFFD97706), size: 16),
-                            SizedBox(width: 3),
-                            Text(
-                              '4.9 (128)',
-                              style: TextStyle(
-                                color: Color(0xFFD97706),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 8),
-
-                  // Location & Departs From Pill
-                  Row(
-                    children: [
-                      const Icon(Icons.location_on_outlined,
-                          color: Color(0xFF0B3B2C), size: 16),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          '$location • Departs from $city, $state',
-                          style: const TextStyle(
-                            color: Color(0xFF4B5563),
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // Price & Green Seat Availability Row
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE5E7EB)),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Package Price per Pilgrim',
-                              style: TextStyle(
-                                  color: Color(0xFF6B7280), fontSize: 11),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              price,
-                              style: const TextStyle(
-                                color: Color(0xFF111827),
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // Green Seats Available Badge
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFF86EFAC)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.event_seat_rounded,
-                                  color: Color(0xFF166534), size: 14),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Seats available : $seats',
-                                style: const TextStyle(
-                                  color: Color(0xFF166534),
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // 1. Quick 4-Tile Spec Highlights Bar (Industry Standard UI/UX)
-                  _buildQuickSpecsBar(item),
-
-                  const SizedBox(height: 14),
-
-
-
-                  // Package Promo Video & Virtual Tour Section
-                  _buildVideoPromoSection(context, item),
-
-                  const SizedBox(height: 22),
-
-                  // Day-by-Day Travel Itinerary Timeline (Industry Standard UI/UX)
-                  const Text(
-                    'Day-by-Day Journey Itinerary',
-                    style: TextStyle(
-                      color: Color(0xFF0B3B2C),
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  _buildItineraryTimeline(item),
-
-                  const SizedBox(height: 22),
-
-                  // Itinerary & Features Grid
-                  const Text(
-                    'Trip Overview & Amenities',
-                    style: TextStyle(
-                      color: Color(0xFF0B3B2C),
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildDetailFeatureCard(
-                          icon: Icons.domain_rounded,
-                          title: 'Makkah Stay',
-                          value: (item['makkahNights'] ?? item['makkah_nights'] ?? '4 Nights\nMakkah')
-                              .toString(),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _buildDetailFeatureCard(
-                          icon: Icons.mosque_outlined,
-                          title: 'Madinah Stay',
-                          value: (item['madinahNights'] ?? item['madinah_nights'] ?? '4 Nights\nMadinah')
-                              .toString(),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildDetailFeatureCard(
-                          icon: Icons.directions_bus_outlined,
-                          title: 'Transport',
-                          value: (item['transport'] ?? item['transport_type'] ?? 'Private\nTransport')
-                              .toString(),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _buildDetailFeatureCard(
-                          icon: Icons.restaurant_outlined,
-                          title: 'Meals Included',
-                          value:
-                              (item['meals'] ?? item['meals_plan'] ?? 'Meals\nIncluded').toString(),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 22),
-
                   // 1. MAKKAH HOTEL STAY CARD WITH DYNAMIC DATA
                   const Text(
                     'Makkah Hotel Accommodation',
@@ -638,79 +780,198 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   _buildInclusionRow(
                       '📄 Saudi E-Visa & Medical Insurance Processing Included'),
                   _buildInclusionRow(
-                      '🏨 Hotel Accommodation: ${(item['makkah_hotel'] ?? item['makkahHotel'] ?? 'Near Haram')}'),
+                      '🏨 Hotel Accommodation Included'),
                   _buildInclusionRow(
                       '🚌 Transport: ${(item['transport_type'] ?? item['transport'] ?? 'Private Bus Transfer')}'),
                   _buildInclusionRow(
-                      '🍱 Meal Plan: ${(item['meals_plan'] ?? item['meals'] ?? 'All 3 Buffet Meals Included')}'),
-                  _buildInclusionRow(
                       '🕌 Guided Historic Ziyarat Tours in Makkah & Madinah'),
-                  _buildInclusionRow(
-                      '🍱 All 3 Daily Buffet Meals & Unlimited Zamzam Water'),
                   _buildInclusionRow(
                       '👳 Dedicated Islamic Scholar & Tour Leader Support'),
 
                   const SizedBox(height: 18),
 
-                  // COMPLIMENTARY ZIYARAT & HISTORIC VISITS HIGHLIGHT CARD
-                  // Free Complimentary Ziyarat Section (Compact & Shorter Height)
+                  // REDESIGNED LUXURY FREE COMPLIMENTARY ZIYARAT & EXCURSIONS CARD
                   Container(
-                    padding: const EdgeInsets.all(12),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFFBEB),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFFDE68A)),
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFFFFDF5), Color(0xFFFEFCE8)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFFFDE68A), width: 1.4),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFD97706).withOpacity(0.06),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
+                          color: const Color(0xFFD97706).withOpacity(0.08),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
                         ),
                       ],
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // HEADER: SPARKLE BADGE + TITLE + 100% FREE PILL
                         Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF064E3B),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.stars_rounded,
-                                color: Color(0xFFD4AF37),
-                                size: 16,
-                              ),
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF064E3B),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.stars_rounded,
+                                    color: Color(0xFFD4AF37),
+                                    size: 16,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'FREE ZIYARAT & EXCURSIONS',
+                                  style: TextStyle(
+                                    color: Color(0xFF92400E),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            const Expanded(
-                              child: Text(
-                                'FREE COMPLIMENTARY ZIYARAT & EXCURSIONS',
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0xFFBBF7D0), width: 1),
+                              ),
+                              child: const Text(
+                                '100% FREE',
                                 style: TextStyle(
-                                  color: Color(0xFFB45309),
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 0.3,
+                                  color: Color(0xFF15803D),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w900,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 5,
-                          children: const [
-                            _CompBadge(label: '⛰ Taif Tour'),
-                            _CompBadge(label: '🏔 Cave of Hira'),
-                            _CompBadge(label: '🕌 Masjid Quba'),
-                            _CompBadge(label: '🛡 Mount Uhud'),
-                            _CompBadge(label: '🌴 Date Palms Farm'),
-                            _CompBadge(label: '💧 5L Zamzam'),
+
+                        const SizedBox(height: 14),
+
+                        // 2-COLUMN GRID OF COMPLIMENTARY EXCURSIONS
+                        Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildZiyaratTile(
+                                    icon: Icons.landscape_rounded,
+                                    iconColor: const Color(0xFFD97706),
+                                    bgColor: const Color(0xFFFEF3C7),
+                                    title: 'Taif Excursion',
+                                    subtext: 'Mountain & Rose Farm Tour',
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _buildZiyaratTile(
+                                    icon: Icons.terrain_rounded,
+                                    iconColor: const Color(0xFF7C3AED),
+                                    bgColor: const Color(0xFFF3E8FF),
+                                    title: 'Cave of Hira',
+                                    subtext: 'Jabal al-Nour Historic Visit',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildZiyaratTile(
+                                    icon: Icons.mosque_rounded,
+                                    iconColor: const Color(0xFF059669),
+                                    bgColor: const Color(0xFFD1FAE5),
+                                    title: 'Masjid Quba',
+                                    subtext: 'First Mosque in Islam',
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _buildZiyaratTile(
+                                    icon: Icons.shield_rounded,
+                                    iconColor: const Color(0xFF2563EB),
+                                    bgColor: const Color(0xFFDBEAFE),
+                                    title: 'Mount Uhud',
+                                    subtext: 'Martyrs Battlefield Tour',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildZiyaratTile(
+                                    icon: Icons.park_rounded,
+                                    iconColor: const Color(0xFF166534),
+                                    bgColor: const Color(0xFFDCFCE7),
+                                    title: 'Date Palms Farm',
+                                    subtext: 'Madinah Dates Tasting',
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _buildZiyaratTile(
+                                    icon: Icons.water_drop_rounded,
+                                    iconColor: const Color(0xFF0284C7),
+                                    bgColor: const Color(0xFFE0F2FE),
+                                    title: '5L Zamzam Can',
+                                    subtext: 'Sealed Blessed Water',
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        // FOOTER BANNER INSIDE CARD
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDF4),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFBBF7D0), width: 1),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(
+                                Icons.verified_user_rounded,
+                                color: Color(0xFF15803D),
+                                size: 16,
+                              ),
+                              SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Includes luxury AC bus transfers & Islamic scholar guide',
+                                  style: TextStyle(
+                                    color: Color(0xFF166534),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -852,12 +1113,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ],
                   ),
 
-                  const SizedBox(height: 24),
-
-                  // Agency Contact Details Card
-                  _buildAgencyDetailsCard(context, item),
-
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 80), // Extra bottom padding for floating bottom bar
                 ],
               ),
             ),
@@ -865,27 +1121,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         ],
       ),
 
-      // Sticky Bottom Footer Bar with 3D Request Enquiry (Deep Emerald) & 3D Book Now (Royal Gold)
-      bottomNavigationBar: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.08),
-              blurRadius: 12,
-              offset: const Offset(0, -4),
-            ),
-          ],
-        ),
-        child: SafeArea(
-          top: false,
+      extendBody: true,
+      // Floating Bottom Action Buttons (No Outer Card Background)
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.only(left: 16, right: 16, bottom: 12),
           child: SizedBox(
-            height: 46,
+            height: 48,
             child: Row(
               children: [
-                // 3D Request Enquiry Button (Deep Emerald Green & Royal Gold Accents)
+                // 3D Request Enquiry Button
                 Expanded(
                   child: Container(
                     decoration: BoxDecoration(
@@ -894,16 +1139,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: const Color(0xFFD4AF37),
                         width: 1.2,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF064E3B).withOpacity(0.40),
-                          blurRadius: 8,
-                          offset: const Offset(0, 4),
+                          color: const Color(0xFF064E3B).withValues(alpha: 0.35),
+                          blurRadius: 6,
+                          offset: const Offset(0, 3),
                         ),
                       ],
                     ),
@@ -911,13 +1156,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                       color: Colors.transparent,
                       child: InkWell(
                         onTap: () => _showEnquiryDialog(context),
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                         child: const Center(
                           child: Text(
                             'Request Enquiry',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 13,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.bold,
                               letterSpacing: 0.2,
                             ),
@@ -930,7 +1175,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
                 const SizedBox(width: 12),
 
-                // 3D Book Now Button (Royal Gold Metallic Gradient & Deep Emerald Text - Same as Instant Booking form button!)
+                // 3D Book Now Button
                 Expanded(
                   child: Container(
                     decoration: BoxDecoration(
@@ -939,16 +1184,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: Colors.white,
                         width: 1.2,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFD97706).withOpacity(0.35),
-                          blurRadius: 8,
-                          offset: const Offset(0, 4),
+                          color: const Color(0xFFD97706).withValues(alpha: 0.35),
+                          blurRadius: 6,
+                          offset: const Offset(0, 3),
                         ),
                       ],
                     ),
@@ -956,7 +1201,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                       color: Colors.transparent,
                       child: InkWell(
                         onTap: () => _showBookingDialog(context),
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                         child: const Center(
                           child: Text(
                             'Book Now',
@@ -1676,6 +1921,76 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildZiyaratTile({
+    required IconData icon,
+    required Color iconColor,
+    required Color bgColor,
+    required String title,
+    required String subtext,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              icon,
+              color: iconColor,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  subtext,
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
