@@ -5,10 +5,10 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/animated_touch_card.dart';
 import '../../widgets/exact_package_card.dart';
 import '../../widgets/feature_card.dart';
 import '../../widgets/kaaba_background_painter.dart';
+import '../../widgets/package_ai_bot_sheet.dart';
 import '../../widgets/shimmer_loading.dart';
 import '../../widgets/umrah_app_bar.dart';
 import 'package_detail_screen.dart';
@@ -79,12 +79,54 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLoadingLivePackages = true;
   List<Map<String, dynamic>> _liveApiPackages = [];
 
+  // Animated Search Bar Hint Text, Filter & Sort State
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  int _currentHintIndex = 0;
+  Timer? _hintTimer;
+  String _selectedSortOption = 'Recommended for you';
+
+  // Filter Modal State Variables
+  String _filterPilgrimageType = 'Umrah';
+  String? _filterDuration = '12D';
+  String? _filterMakkahStay = '6 Nights';
+  String? _filterMadinahStay = '6 Nights';
+  RangeValues _filterPriceRange = const RangeValues(50000, 200000);
+  String _filterCategory = 'Premium';
+  final Set<int> _filterMakkahRatings = {};
+  final Set<int> _filterMadinahRatings = {};
+  String? _filterHaramDistance = 'Up to 100 m';
+  String _filterHaramDistanceOption = 'Nearest (< 200m)';
+
+  final List<String> _animatedSearchHints = [
+    '✨ Search with AI...',
+    '🕌 Find best packages...',
+    '🏷️ Super saver packages...',
+    '🕋 Nearest to Haram...',
+    '⭐ Explore VIP & Ramzan deals...',
+  ];
+
   @override
   void initState() {
     super.initState();
     _startCarouselTimer();
     _initLoggedInUserCity();
     _loadLiveFeaturedPackages();
+
+    // Timer for Cycling Animated Search Hints every 1 second
+    _hintTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (mounted && _searchController.text.isEmpty) {
+        setState(() {
+          _currentHintIndex =
+              (_currentHintIndex + 1) % _animatedSearchHints.length;
+        });
+      }
+    });
+
+    _searchFocusNode.addListener(() {
+      if (mounted) setState(() {});
+    });
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.userData == null || widget.userData?['is_guest'] == true) {
         _checkAndPromptThreeOptionPermission();
@@ -596,7 +638,10 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _carouselTimer?.cancel();
+    _hintTimer?.cancel();
     _bannerController.dispose();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -618,35 +663,61 @@ class _HomeScreenState extends State<HomeScreen> {
             notificationCount: 3,
           ),
 
-          // Main Scrollable Area
+          // Main Intelligent Collapsing Scrollable Area with Floating Filter/Sort Pill Bar
           Expanded(
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Hero Section & All-in-One Floating Search Card (Screenshot Alignment)
-                  _buildScreenshotHeroSection(screenWidth),
+            child: Stack(
+              children: [
+                CustomScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  slivers: [
+                    // Full Width Edge-to-Edge Collapsing Hero Carousel Header
+                    SliverAppBar(
+                      expandedHeight: 180.0,
+                      collapsedHeight: 0.0,
+                      toolbarHeight: 0.0,
+                      pinned: false,
+                      floating: false,
+                      automaticallyImplyLeading: false,
+                      backgroundColor: Colors.transparent,
+                      elevation: 0,
+                      flexibleSpace: FlexibleSpaceBar(
+                        collapseMode: CollapseMode.parallax,
+                        background: _buildScreenshotHeroSection(screenWidth),
+                      ),
+                    ),
 
-                  const SizedBox(height: 20),
+                    // Main Body Content
+                    SliverList(
+                      delegate: SliverChildListDelegate([
+                        const SizedBox(height: 12),
 
-                  // Clean Quick Action Cards
-                  _buildPastelQuickActionBubbles(context),
+                        // Explore Packages Grid & Filters
+                        _buildFeaturedPackagesSection(context, screenWidth),
 
-                  const SizedBox(height: 20),
+                        const SizedBox(height: 20),
 
-                  // Popular Packages Grid & Filters
-                  _buildFeaturedPackagesSection(context, screenWidth),
+                        // Today's Reminder / Why Choose Section
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: _buildWhyChooseSection(),
+                        ),
 
-                  const SizedBox(height: 20),
+                        const SizedBox(height: 100), // Extra bottom space for floating pill
+                      ]),
+                    ),
+                  ],
+                ),
 
-                  // Today's Reminder / Why Choose Section
-                  _buildWhyChooseSection(),
-
-                  const SizedBox(height: 80), // Breathable bottom space
-                ],
-              ),
+                // Floating Hovering Emerald Filter & Sort Pill Bar (Floating above bottom nav bar)
+                Positioned(
+                  bottom: 90,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: _buildFloatingFilterSortPill(context),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -658,158 +729,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildScreenshotHeroSection(double screenWidth) {
     return Container(
       width: double.infinity,
-      height: 250,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.22),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: Stack(
-          children: [
-            PageView.builder(
-              controller: _bannerController,
-              itemCount: _bannerData.length,
-              onPageChanged: (index) {
-                setState(() {
-                  _currentBannerIndex = index;
-                });
-              },
-              itemBuilder: (context, index) {
-                final item = _bannerData[index];
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.asset(
-                      item['imageAsset']!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        color: AppColors.primary,
-                        child: CustomPaint(painter: KaabaBackgroundPainter()),
-                      ),
-                    ),
-                    Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            AppColors.primary.withValues(alpha: 0.94),
-                            AppColors.primary.withValues(alpha: 0.60),
-                            Colors.black.withValues(alpha: 0.25),
-                          ],
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(22),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            item['title1'] != null && item['title1']!.isNotEmpty
-                                ? '${item['title1']}\nBest Umrah\nPackages'
-                                : 'Discover the\nBest Umrah\nPackages',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 25,
-                              fontWeight: FontWeight.bold,
-                              height: 1.15,
-                              letterSpacing: 0.2,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            item['subtitle'] ?? 'Travel with Trusted Agents',
-                            style: const TextStyle(
-                              color: AppColors.softGreen,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-                          // Floating Offer Pill & Circular Golden Arrow
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFFF0A5)
-                                      .withValues(alpha: 0.92),
-                                  borderRadius: BorderRadius.circular(20),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.10),
-                                      blurRadius: 6,
-                                      offset: const Offset(0, 2),
-                                    ),
-                                  ],
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: const [
-                                    Text(
-                                      'Special Offer  ',
-                                      style: TextStyle(
-                                          fontSize: 11,
-                                          color: AppColors.textSecondary,
-                                          fontWeight: FontWeight.w600),
-                                    ),
-                                    Text(
-                                      'Up to 20% OFF',
-                                      style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: AppColors.textPrimary,
-                                          fontWeight: FontWeight.bold),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Spacer(),
-                              // Golden Circular Arrow Button
-                              Container(
-                                width: 38,
-                                height: 38,
-                                decoration: const BoxDecoration(
-                                  color: AppColors.royalGold,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Icons.arrow_forward_rounded,
-                                  color: Color(0xFF041A13),
-                                  size: 20,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // HERO BANNER CAROUSEL (#064E3B)
-  Widget _buildBannerCarousel(double screenWidth) {
-    final double bannerHeight = (screenWidth * 0.50).clamp(190.0, 220.0);
-
-    return SizedBox(
-      height: bannerHeight,
+      height: 180,
+      color: AppColors.primary,
       child: Stack(
         children: [
           PageView.builder(
@@ -822,222 +743,122 @@ class _HomeScreenState extends State<HomeScreen> {
             },
             itemBuilder: (context, index) {
               final item = _bannerData[index];
-              return AnimatedTouchCard(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      backgroundColor: AppColors.primary,
-                      content: Text('Selected Offer: ${item['title1']}'),
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(
+                    item['imageAsset']!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                      color: AppColors.primary,
+                      child: CustomPaint(painter: KaabaBackgroundPainter()),
                     ),
-                  );
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(22),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.primary.withOpacity(0.12),
-                        blurRadius: 12,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(22),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: Colors.white.withOpacity(0.4),
-                          width: 1.5,
-                        ),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          AppColors.primary.withValues(alpha: 0.94),
+                          AppColors.primary.withValues(alpha: 0.60),
+                          Colors.black.withValues(alpha: 0.25),
+                        ],
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
                       ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // Background Image
-                          Image.asset(
-                            item['imageAsset']!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return Container(
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      AppColors.primary,
-                                      AppColors.secondary,
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                ),
-                                child: CustomPaint(
-                                  painter: KaabaBackgroundPainter(),
-                                ),
-                              );
-                            },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          item['title1'] != null && item['title1']!.isNotEmpty
+                              ? '${item['title1']}\nBest Umrah Packages'
+                              : 'Discover Best\nUmrah Packages',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            height: 1.15,
+                            letterSpacing: 0.2,
                           ),
-
-                          // Deep Emerald Overlay (#064E3B)
-                          Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  AppColors.primary.withOpacity(0.94),
-                                  AppColors.secondary.withOpacity(0.75),
-                                  Colors.black.withOpacity(0.35),
-                                ],
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                              ),
-                            ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          item['subtitle'] ?? 'Travel with Trusted Agents',
+                          style: const TextStyle(
+                            color: AppColors.softGreen,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
                           ),
-
-                          // Top Left Offer Badge
-                          Positioned(
-                            top: 12,
-                            left: 14,
-                            child: Container(
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 12),
+                        // Floating Offer Pill & Circular Golden Arrow
+                        Row(
+                          children: [
+                            Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
+                                  horizontal: 12, vertical: 6),
                               decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.45),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: AppColors.royalGold,
-                                  width: 1.2,
-                                ),
+                                color: const Color(0xFFFFF0A5)
+                                    .withValues(alpha: 0.92),
+                                borderRadius: BorderRadius.circular(20),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: AppColors.royalGold.withOpacity(0.35),
+                                    color: Colors.black.withValues(alpha: 0.10),
                                     blurRadius: 6,
                                     offset: const Offset(0, 2),
                                   ),
                                 ],
                               ),
-                              child: Text(
-                                item['badge']!,
-                                style: const TextStyle(
-                                  color: AppColors.royalGold,
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 0.5,
-                                ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: const [
+                                  Text(
+                                    'Special Offer  ',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        color: AppColors.textSecondary,
+                                        fontWeight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    'Up to 20% OFF',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textPrimary,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-
-                          // Left Details Text Content
-                          Padding(
-                            padding: const EdgeInsets.all(14.0),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const SizedBox(height: 18),
-                                Text(
-                                  item['title1']!,
-                                  style: const TextStyle(
-                                    color: AppColors.royalGold,
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.bold,
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black45,
-                                        offset: Offset(1, 2),
-                                        blurRadius: 3,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Text(
-                                  item['title2']!,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.bold,
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black45,
-                                        offset: Offset(1, 2),
-                                        blurRadius: 3,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                SizedBox(
-                                  width: screenWidth * 0.52,
-                                  child: Text(
-                                    item['subtitle']!,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 10.5,
-                                      height: 1.3,
-                                    ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-
-                                // CHAMPAGNE GOLD CTA BUTTON
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    gradient: const LinearGradient(
-                                      colors: [
-                                        AppColors.royalGold,
-                                        AppColors.accent,
-                                      ],
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                    ),
-                                    borderRadius: BorderRadius.circular(22),
-                                    border: Border.all(
-                                      color: Colors.white,
-                                      width: 1.2,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: AppColors.accent.withOpacity(0.40),
-                                        blurRadius: 8,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        item['buttonText']!,
-                                        style: const TextStyle(
-                                          color: AppColors.primary,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.bold,
-                                          letterSpacing: 0.2,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      const Icon(
-                                        Icons.arrow_forward_rounded,
-                                        color: AppColors.primary,
-                                        size: 14,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                            const Spacer(),
+                            // Golden Circular Arrow Button
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: const BoxDecoration(
+                                color: AppColors.royalGold,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.arrow_forward_rounded,
+                                color: Color(0xFF041A13),
+                                size: 20,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ),
+                ],
               );
             },
           ),
@@ -1057,7 +878,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   height: 7,
                   width: isActive ? 18 : 7,
                   decoration: BoxDecoration(
-                    color: isActive ? AppColors.royalGold : Colors.white38,
+                    color: isActive
+                        ? AppColors.royalGold
+                        : Colors.white.withValues(alpha: 0.45),
                     borderRadius: BorderRadius.circular(4),
                   ),
                 );
@@ -1066,113 +889,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  // CLEAN FLAT QUICK ACTION CARDS (NO 3D BEVELS)
-  Widget _buildPastelQuickActionBubbles(BuildContext context) {
-    final actions = [
-      {
-        'title': 'Offers',
-        'icon': Icons.card_giftcard_rounded,
-        'bgColor': const Color(0xFFFEF3C7),     // Soft Gold Tint
-        'accentColor': const Color(0xFFB45309), // Royal Amber Gold
-      },
-      {
-        'title': 'Ziyarat Guide',
-        'icon': Icons.mosque_rounded,
-        'bgColor': const Color(0xFFFFF3E0),     // Soft Gold Tint
-        'accentColor': const Color(0xFFD97706), // Royal Amber Gold
-      },
-      {
-        'title': 'Family Deals',
-        'icon': Icons.groups_rounded,
-        'bgColor': const Color(0xFFE0F2FE),     // Soft Ice Tint
-        'accentColor': const Color(0xFF0284C7), // Sky Blue
-      },
-      {
-        'title': 'Umrah Guide',
-        'icon': Icons.menu_book_rounded,
-        'bgColor': const Color(0xFFF3E8FF),     // Soft Lavender Tint
-        'accentColor': const Color(0xFF7C3AED), // Royal Purple
-      },
-    ];
-
-    return Row(
-      children: actions.map((item) {
-        final bgColor = item['bgColor'] as Color;
-        final accentColor = item['accentColor'] as Color;
-
-        return Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            child: AnimatedTouchCard(
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    backgroundColor: AppColors.primary,
-                    content: Text('Opening ${item['title']}'),
-                  ),
-                );
-              },
-              child: Container(
-                height: 72, // Compact, space-efficient height
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                decoration: BoxDecoration(
-                  color: bgColor,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: AppColors.borderLight,
-                    width: 1,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: accentColor.withOpacity(0.08),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // Clean Circular Icon Sphere
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        item['icon'] as IconData,
-                        color: accentColor,
-                        size: 18,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-
-                    // Main Title Only (No Subtext)
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        item['title'] as String,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.1,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      }).toList(),
     );
   }
 
@@ -1185,20 +901,99 @@ class _HomeScreenState extends State<HomeScreen> {
     return _currentLocation.split(',').first.trim();
   }
 
+  int _getUniqueAgenciesCount(List<Map<String, dynamic>> packages) {
+    final set = <String>{};
+    for (var p in packages) {
+      final name = (p['agency_name'] ?? p['agencyName'] ?? p['agency'] ?? '')
+          .toString()
+          .trim();
+      if (name.isNotEmpty) set.add(name);
+    }
+    return set.isEmpty ? 18 : set.length;
+  }
+
   List<Map<String, dynamic>> _getFilteredFeaturedPackages() {
     final city = _extractedCityName.toLowerCase();
+    final search = _searchQuery.trim().toLowerCase();
 
-    return _liveApiPackages.where((p) {
-      final categoryMatches = _selectedFeaturedCategory == 'All' ||
-          (p['category'] ?? '').toString() == _selectedFeaturedCategory;
-      if (!categoryMatches) return false;
+    final list = _liveApiPackages.where((p) {
+      // 1. Category Filter (From Chips or Modal Filter)
+      final pCat = (p['category'] ?? p['badge_text'] ?? '').toString().toLowerCase();
+      final targetCat = _selectedFeaturedCategory.toLowerCase();
+      if (targetCat != 'all' && pCat != targetCat) {
+        return false;
+      }
 
-      if (city.isEmpty) return true;
-      final pCity = (p['departureCity'] ?? p['departure_city'] ?? '')
-          .toString()
-          .toLowerCase();
-      return pCity.contains(city) || city.contains(pCity);
+      // 2. Search Query Filter
+      if (search.isNotEmpty) {
+        final title =
+            (p['title'] ?? p['package_name'] ?? '').toString().toLowerCase();
+        final agency = (p['agency_name'] ?? p['agencyName'] ?? p['agency'] ?? '')
+            .toString()
+            .toLowerCase();
+        final pCity = (p['departureCity'] ?? p['departure_city'] ?? '')
+            .toString()
+            .toLowerCase();
+        final matchesSearch = title.contains(search) ||
+            agency.contains(search) ||
+            pCity.contains(search);
+        if (!matchesSearch) return false;
+      }
+
+      // 3. Departure City Filter
+      if (city.isNotEmpty) {
+        final pCity = (p['departureCity'] ?? p['departure_city'] ?? '')
+            .toString()
+            .toLowerCase();
+        if (!pCity.contains(city) && !city.contains(pCity)) return false;
+      }
+
+      // 4. Price Range Filter
+      final double price = double.tryParse((p['price'] ?? '128000')
+              .toString()
+              .replaceAll(RegExp(r'[^0-9.]'), '')) ??
+          128000.0;
+      if (price < _filterPriceRange.start || price > _filterPriceRange.end) {
+        return false;
+      }
+
+      return true;
     }).toList();
+
+    // SORTING LOGIC MATCHING SCREENSHOT OPTIONS
+    if (_selectedSortOption == 'Price: Low to High') {
+      list.sort((a, b) {
+        final double pa = double.tryParse((a['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+        final double pb = double.tryParse((b['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+        return pa.compareTo(pb);
+      });
+    } else if (_selectedSortOption == 'Price: High to Low') {
+      list.sort((a, b) {
+        final double pa = double.tryParse((a['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+        final double pb = double.tryParse((b['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+        return pb.compareTo(pa);
+      });
+    } else if (_selectedSortOption == 'Nearest Hotel to Haram') {
+      list.sort((a, b) {
+        final int da = int.tryParse((a['makkah_distance'] ?? a['makkahDistance'] ?? '550').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 550;
+        final int db = int.tryParse((b['makkah_distance'] ?? b['makkahDistance'] ?? '550').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 550;
+        return da.compareTo(db);
+      });
+    } else if (_selectedSortOption == 'Shortest Duration') {
+      list.sort((a, b) {
+        final int da = int.tryParse((a['duration_days'] ?? a['durationDays'] ?? '14').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 14;
+        final int db = int.tryParse((b['duration_days'] ?? b['durationDays'] ?? '14').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 14;
+        return da.compareTo(db);
+      });
+    } else if (_selectedSortOption == 'Nearest Departure Date') {
+      list.sort((a, b) {
+        final String da = (a['departure_date'] ?? a['departureDate'] ?? '2025-12-31').toString();
+        final String db = (b['departure_date'] ?? b['departureDate'] ?? '2025-12-31').toString();
+        return da.compareTo(db);
+      });
+    }
+
+    return list;
   }
 
   Widget _buildServerOfflineCard() {
@@ -1369,137 +1164,357 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // FEATURED PACKAGES SECTION
+  // FEATURED PACKAGES SECTION (COMPLETE PACKAGES SHOWCASE)
   Widget _buildFeaturedPackagesSection(
       BuildContext context, double screenWidth) {
     final filtered = _getFilteredFeaturedPackages();
 
+    final categories = [
+      {
+        'label': 'All',
+        'sublabel': 'Packages',
+        'icon': Icons.grid_view_rounded,
+        'iconColor': Colors.white,
+      },
+      {
+        'label': 'Economy',
+        'sublabel': null,
+        'icon': Icons.monetization_on_rounded, // Gold Stacked Coins
+        'iconColor': const Color(0xFFF59E0B),
+      },
+      {
+        'label': 'Premium',
+        'sublabel': null,
+        'icon': Icons.workspace_premium_rounded, // Gold Crown
+        'iconColor': const Color(0xFFF59E0B),
+      },
+      {
+        'label': 'VIP',
+        'sublabel': null,
+        'icon': Icons.diamond_rounded, // Purple Diamond
+        'iconColor': const Color(0xFF7C3AED),
+      },
+      {
+        'label': 'Ramzan',
+        'sublabel': null,
+        'icon': Icons.nightlight_round, // Gold Crescent Moon
+        'iconColor': const Color(0xFFF59E0B),
+      },
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Title Row
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: const [
-                Icon(
-                  Icons.stars_rounded,
-                  color: AppColors.royalGold,
-                  size: 22,
-                ),
-                SizedBox(width: 6),
-                Text(
-                  'Featured Packages',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            InkWell(
-              onTap: () {
-                if (widget.onViewAllPackagesTap != null) {
-                  widget.onViewAllPackagesTap!();
-                }
-              },
-              child: Row(
-                children: const [
-                  Text(
-                    'View All',
-                    style: TextStyle(
-                      color: AppColors.secondary,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  SizedBox(width: 2),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppColors.secondary,
-                    size: 16,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-
-        const SizedBox(height: 12),
-
-        // Category Filter Chips
-        SizedBox(
-          height: 34,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: ['All', 'Economy', 'Standard', 'Premium', 'Deluxe']
-                .map((cat) {
-              final isSelected = _selectedFeaturedCategory == cat;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
+        // Padded Top Header Controls (Search Bar, Title, Category Filters)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // "Chat with AI" Button with Bot Icon (Replacing Search Bar)
+              Container(
+                margin: const EdgeInsets.only(bottom: 14),
                 child: InkWell(
                   onTap: () {
-                    setState(() {
-                      _selectedFeaturedCategory = cat;
-                    });
-                    _loadLiveFeaturedPackages();
+                    PackageAiBotSheet.show(context,
+                        packagesList: _allMasterPackages);
                   },
-                  borderRadius: BorderRadius.circular(18),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 6),
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    height: 52,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
                     decoration: BoxDecoration(
-                      color: isSelected ? AppColors.primary : AppColors.surface,
-                      borderRadius: BorderRadius.circular(18),
+                      gradient: const LinearGradient(
+                        colors: [
+                          Color(0xFFE6F4EA), // Light Mint Green
+                          Color(0xFFF1F8F5), // Soft Emerald White
+                        ],
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                      ),
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: isSelected
-                            ? AppColors.primary
-                            : AppColors.softGreen,
+                        color: const Color(0xFF045435).withValues(alpha: 0.3),
+                        width: 1.2,
                       ),
-                      boxShadow: isSelected
-                          ? [
-                              BoxShadow(
-                                color: AppColors.primary.withOpacity(0.30),
-                                blurRadius: 6,
-                                offset: const Offset(0, 3),
-                              ),
-                            ]
-                          : [],
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF045435).withValues(alpha: 0.08),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
                     ),
-                    child: Text(
-                      cat,
-                      style: TextStyle(
-                        color: isSelected
-                            ? Colors.white
-                            : AppColors.textPrimary,
-                        fontSize: 11.5,
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.w500,
-                      ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF045435),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF045435)
+                                    .withValues(alpha: 0.3),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.smart_toy_rounded, // Bot Icon
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Chat with AI',
+                                style: TextStyle(
+                                  color: Color(0xFF045435),
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.2,
+                                ),
+                              ),
+                              SizedBox(height: 1),
+                              Text(
+                                'Ask AI to find packages, compare & clarify doubt...',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Color(0xFF475569),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF045435),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Ask AI',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              SizedBox(width: 3),
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                color: Color(0xFFFFD700), // Gold sparkle
+                                size: 13,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              );
-            }).toList(),
+              ),
+
+              // Compact Category Filter Cards Row (Fits cleanly in one row)
+              SizedBox(
+                height: 58,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  itemCount: categories.length,
+                  itemBuilder: (context, index) {
+                    final cat = categories[index];
+                    final String label = cat['label'] as String;
+                    final String? sublabel = cat['sublabel'] as String?;
+                    final IconData icon = cat['icon'] as IconData;
+                    final Color iconColor = cat['iconColor'] as Color;
+                    final isSelected = _selectedFeaturedCategory == label;
+
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InkWell(
+                        onTap: () {
+                          setState(() {
+                            _selectedFeaturedCategory = label;
+                          });
+                          _loadLiveFeaturedPackages();
+                        },
+                        borderRadius: BorderRadius.circular(14),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            gradient: isSelected
+                                ? const LinearGradient(
+                                    colors: [
+                                      Color(0xFF8B5CF6), // Bright Royal Purple
+                                      Color(0xFF6D28D9), // Deep Royal Purple
+                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  )
+                                : null,
+                            color: isSelected ? null : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected
+                                  ? Colors.transparent
+                                  : const Color(0xFFE2E8F0),
+                              width: 1.1,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: isSelected
+                                    ? const Color(0xFF7C3AED)
+                                        .withValues(alpha: 0.28)
+                                    : Colors.black.withValues(alpha: 0.03),
+                                blurRadius: isSelected ? 6 : 3,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (sublabel != null) ...[
+                                // Top Main Label ("All")
+                                Text(
+                                  label,
+                                  style: TextStyle(
+                                    color: isSelected
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A),
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w900,
+                                    height: 1.1,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                // Bottom Subtext ("Packages")
+                                Text(
+                                  sublabel,
+                                  style: TextStyle(
+                                    color: isSelected
+                                        ? Colors.white.withValues(alpha: 0.95)
+                                        : const Color(0xFF64748B),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.1,
+                                  ),
+                                ),
+                              ] else ...[
+                                // Top Icon for Category (Coins, Crown, Diamond, Crescent)
+                                Icon(
+                                  icon,
+                                  size: 21,
+                                  color: isSelected ? Colors.white : iconColor,
+                                ),
+                                const SizedBox(height: 2),
+                                // Bottom Category Label
+                                Text(
+                                  label,
+                                  style: TextStyle(
+                                    color: isSelected
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.1,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // Subheader text centered on screen: "126 Packages from 18 Agencies in Bangalore"
+              Center(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  child: RichText(
+                    textAlign: TextAlign.center,
+                    text: TextSpan(
+                      style: const TextStyle(
+                        color: Color(0xFF1E293B),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      children: [
+                        TextSpan(
+                          text: '${filtered.length}',
+                          style: const TextStyle(
+                            color: Color(0xFF6D28D9), // Bold Purple
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const TextSpan(text: ' Packages from '),
+                        TextSpan(
+                          text: '${_getUniqueAgenciesCount(filtered)}',
+                          style: const TextStyle(
+                            color: Color(0xFF6D28D9), // Bold Purple
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        TextSpan(
+                          text:
+                              ' Agencies in ${_extractedCityName.isNotEmpty ? _extractedCityName : "Bangalore"}',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
 
         const SizedBox(height: 14),
 
-        // Package Cards List (100% Pure Live Server API Data)
+        // Edge-to-Edge Package Cards List (0 Side Space)
         if (_isLoadingLivePackages) ...[
-          const PackageCardShimmer(),
-          const PackageCardShimmer(),
-          const PackageCardShimmer(),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: [
+                PackageCardShimmer(),
+                PackageCardShimmer(),
+                PackageCardShimmer(),
+              ],
+            ),
+          ),
         ] else if (filtered.isEmpty) ...[
-          if (ApiService.lastError.contains('Cannot reach') ||
-              ApiService.lastError.contains('HTTP'))
-            _buildServerOfflineCard()
-          else
-            _buildNoCityPackagesEmptyState()
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: ApiService.lastError.contains('Cannot reach') ||
+                    ApiService.lastError.contains('HTTP')
+                ? _buildServerOfflineCard()
+                : _buildNoCityPackagesEmptyState(),
+          ),
         ] else
           ...filtered.map((item) =>
               _buildFeaturedPackageCard(context, item, screenWidth)),
@@ -1687,6 +1702,927 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ],
+    );
+  }
+
+  // FLOATING HOVERING FILTER & SORT PILL BAR (MATCHING SCREENSHOT)
+  Widget _buildFloatingFilterSortPill(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF045435), // Rich Emerald Forest Green
+        borderRadius: BorderRadius.circular(30),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF045435).withValues(alpha: 0.38),
+            blurRadius: 16,
+            spreadRadius: 1,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Filter Button
+          InkWell(
+            onTap: () => _showFilterBottomSheet(context),
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(
+                    Icons.filter_alt_outlined,
+                    color: Colors.white,
+                    size: 19,
+                  ),
+                  SizedBox(width: 7),
+                  Text(
+                    'Filter',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Vertical Divider
+          Container(
+            height: 20,
+            width: 1.2,
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            color: Colors.white.withValues(alpha: 0.35),
+          ),
+
+          // Sort Button
+          InkWell(
+            onTap: () => _showSortBottomSheet(context),
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(
+                    Icons.swap_vert_rounded,
+                    color: Colors.white,
+                    size: 21,
+                  ),
+                  SizedBox(width: 7),
+                  Text(
+                    'Sort',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // FILTER PACKAGES MODAL (MATCHING SCREENSHOT 1)
+  void _showFilterBottomSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            int activeFiltersCount = 0;
+            if (_filterPilgrimageType != 'Umrah') activeFiltersCount++;
+            if (_filterDuration != null) activeFiltersCount++;
+            if (_filterCategory != 'All') activeFiltersCount++;
+            if (_filterHaramDistance != null && _filterHaramDistance != 'Any') activeFiltersCount++;
+
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.82,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              child: Column(
+                children: [
+                  // Title Bar
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: const [
+                          Icon(Icons.tune_rounded, color: Color(0xFF045435), size: 22),
+                          SizedBox(width: 8),
+                          Text(
+                            'Filter Packages',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B)),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  // Scrollable Filter Sections
+                  Expanded(
+                    child: ListView(
+                      physics: const BouncingScrollPhysics(),
+                      children: [
+                        // Section 1: Pilgrimage / Package Type
+                        _buildFilterSectionHeader(
+                          icon: Icons.mosque_outlined,
+                          title: 'Pilgrimage Type',
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            // Umrah Pill
+                            Expanded(
+                              child: InkWell(
+                                onTap: () {
+                                  setModalState(() {
+                                    _filterPilgrimageType = 'Umrah';
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(30),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color: _filterPilgrimageType == 'Umrah'
+                                        ? const Color(0xFF045435)
+                                        : Colors.white,
+                                    borderRadius: BorderRadius.circular(30),
+                                    border: Border.all(
+                                      color: _filterPilgrimageType == 'Umrah'
+                                          ? const Color(0xFF045435)
+                                          : const Color(0xFFE2E8F0),
+                                      width: 1.2,
+                                    ),
+                                    boxShadow: _filterPilgrimageType == 'Umrah'
+                                        ? [
+                                            BoxShadow(
+                                              color: const Color(0xFF045435).withValues(alpha: 0.22),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 3),
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        const Text('🕋', style: TextStyle(fontSize: 17)),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Umrah',
+                                          style: TextStyle(
+                                            color: _filterPilgrimageType == 'Umrah'
+                                                ? Colors.white
+                                                : const Color(0xFF0F172A),
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        if (_filterPilgrimageType == 'Umrah') ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.all(2),
+                                            decoration: const BoxDecoration(
+                                              color: Colors.white,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: const Icon(
+                                              Icons.check,
+                                              size: 11,
+                                              color: Color(0xFF045435),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            // Baghdad Ziyarat Pill
+                            Expanded(
+                              child: InkWell(
+                                onTap: () {
+                                  setModalState(() {
+                                    _filterPilgrimageType = 'Baghdad Ziyarat';
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(30),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color: _filterPilgrimageType == 'Baghdad Ziyarat'
+                                        ? const Color(0xFF045435)
+                                        : Colors.white,
+                                    borderRadius: BorderRadius.circular(30),
+                                    border: Border.all(
+                                      color: _filterPilgrimageType == 'Baghdad Ziyarat'
+                                          ? const Color(0xFF045435)
+                                          : const Color(0xFFE2E8F0),
+                                      width: 1.2,
+                                    ),
+                                    boxShadow: _filterPilgrimageType == 'Baghdad Ziyarat'
+                                        ? [
+                                            BoxShadow(
+                                              color: const Color(0xFF045435).withValues(alpha: 0.22),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 3),
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        const Text('🕌', style: TextStyle(fontSize: 17)),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Baghdad Ziyarat',
+                                          style: TextStyle(
+                                            color: _filterPilgrimageType == 'Baghdad Ziyarat'
+                                                ? Colors.white
+                                                : const Color(0xFF0F172A),
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        if (_filterPilgrimageType == 'Baghdad Ziyarat') ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.all(2),
+                                            decoration: const BoxDecoration(
+                                              color: Colors.white,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: const Icon(
+                                              Icons.check,
+                                              size: 11,
+                                              color: Color(0xFF045435),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Section 2: Destination & Duration
+                        _buildFilterSectionHeader(
+                          icon: Icons.calendar_month_outlined,
+                          title: 'Destination & Duration',
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Total Umrah Days',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        // Days Chips: 7D, 10D, 12D, 14D, 21D, 30D
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: ['7D', '10D', '12D', '14D', '21D', '30D'].map((day) {
+                              final isSel = _filterDuration == day;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: InkWell(
+                                  onTap: () {
+                                    setModalState(() {
+                                      _filterDuration = isSel ? null : day;
+                                    });
+                                  },
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: isSel ? const Color(0xFF045435) : Colors.white,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: isSel ? const Color(0xFF045435) : const Color(0xFFCBD5E1),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      day,
+                                      style: TextStyle(
+                                        color: isSel ? Colors.white : const Color(0xFF334155),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        // Dropdowns Row: Makkah Stay & Madinah Stay
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Makkah Stay', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                                  const SizedBox(height: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                                    ),
+                                    child: DropdownButtonHideUnderline(
+                                      child: DropdownButton<String>(
+                                        value: _filterMakkahStay ?? '6 Nights',
+                                        isExpanded: true,
+                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                        items: ['Any', '3 Nights', '5 Nights', '6 Nights', '7 Nights', '10 Nights']
+                                            .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                                            .toList(),
+                                        onChanged: (val) {
+                                          setModalState(() {
+                                            _filterMakkahStay = val;
+                                          });
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Madinah Stay', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                                  const SizedBox(height: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                                    ),
+                                    child: DropdownButtonHideUnderline(
+                                      child: DropdownButton<String>(
+                                        value: _filterMadinahStay ?? '6 Nights',
+                                        isExpanded: true,
+                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                        items: ['Any', '3 Nights', '5 Nights', '6 Nights', '7 Nights', '10 Nights']
+                                            .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                                            .toList(),
+                                        onChanged: (val) {
+                                          setModalState(() {
+                                            _filterMadinahStay = val;
+                                          });
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Section 2: Package Budget
+                        _buildFilterSectionHeader(
+                          icon: Icons.local_offer_outlined,
+                          title: 'Package Budget',
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: const [
+                            Text('Price Range (Per Person)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                          ],
+                        ),
+                        RangeSlider(
+                          values: _filterPriceRange,
+                          min: 20000,
+                          max: 250000,
+                          divisions: 23,
+                          activeColor: const Color(0xFF045435),
+                          inactiveColor: const Color(0xFFE2E8F0),
+                          labels: RangeLabels(
+                            '₹ ${_filterPriceRange.start.round()}',
+                            '₹ ${_filterPriceRange.end.round()}',
+                          ),
+                          onChanged: (val) {
+                            setModalState(() {
+                              _filterPriceRange = val;
+                            });
+                          },
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('₹ ${_filterPriceRange.start.round()}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                            Text('₹ ${_filterPriceRange.end.round()}+', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        // Category Pills: Economy, Standard, Premium, VIP
+                        Row(
+                          children: ['Economy', 'Standard', 'Premium', 'VIP'].map((cat) {
+                            final isSel = _filterCategory == cat || _selectedFeaturedCategory == cat;
+                            return Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 3),
+                                child: InkWell(
+                                  onTap: () {
+                                    setModalState(() {
+                                      _filterCategory = cat;
+                                      _selectedFeaturedCategory = cat;
+                                    });
+                                  },
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: isSel ? const Color(0xFF045435) : Colors.white,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: isSel ? const Color(0xFF045435) : const Color(0xFFCBD5E1),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      cat,
+                                      style: TextStyle(
+                                        color: isSel ? Colors.white : const Color(0xFF334155),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Section 3: Distance from Haram
+                        _buildFilterSectionHeader(
+                          icon: Icons.location_on_outlined,
+                          title: 'Distance from Haram',
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Makkah & Madinah Distance',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+
+                        // Quick Select Distance Buttons
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            'Nearest (< 200m)',
+                            'Walking (< 500m)',
+                            'Shuttle Service',
+                            'Any Distance',
+                          ].map((opt) {
+                            final isSel = (_filterHaramDistanceOption == opt) ||
+                                (opt == 'Nearest (< 200m)' && _filterHaramDistance == 'Up to 100 m') ||
+                                (opt == 'Walking (< 500m)' && _filterHaramDistance == 'Up to 500 m') ||
+                                (opt == 'Any Distance' && _filterHaramDistance == 'Any');
+
+                            return InkWell(
+                              onTap: () {
+                                setModalState(() {
+                                  _filterHaramDistanceOption = opt;
+                                  if (opt == 'Nearest (< 200m)') {
+                                    _filterHaramDistance = 'Up to 100 m';
+                                  } else if (opt == 'Walking (< 500m)') {
+                                    _filterHaramDistance = 'Up to 500 m';
+                                  } else if (opt == 'Any Distance') {
+                                    _filterHaramDistance = 'Any';
+                                  } else {
+                                    _filterHaramDistance = 'Up to 1000 m';
+                                  }
+                                });
+                              },
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: isSel
+                                      ? const Color(0xFF045435)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isSel
+                                        ? const Color(0xFF045435)
+                                        : const Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                                child: Text(
+                                  opt,
+                                  style: TextStyle(
+                                    color: isSel
+                                        ? Colors.white
+                                        : const Color(0xFF334155),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        // Distance Selection Dropdown (Overflow Protected)
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Select Maximum Distance',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                    color: const Color(0xFFCBD5E1)),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: _filterHaramDistance ?? 'Up to 100 m',
+                                  style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF0F172A)),
+                                  items: [
+                                    'Any',
+                                    'Up to 100 m',
+                                    'Up to 300 m',
+                                    'Up to 500 m',
+                                    'Up to 1000 m'
+                                  ]
+                                      .map((v) => DropdownMenuItem(
+                                          value: v, child: Text(v)))
+                                      .toList(),
+                                  onChanged: (val) {
+                                    setModalState(() {
+                                      _filterHaramDistance = val;
+                                      if (val == 'Up to 100 m') {
+                                        _filterHaramDistanceOption = 'Nearest (< 200m)';
+                                      } else if (val == 'Up to 500 m') {
+                                        _filterHaramDistanceOption = 'Walking (< 500m)';
+                                      } else if (val == 'Any') {
+                                        _filterHaramDistanceOption = 'Any Distance';
+                                      }
+                                    });
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 20),
+                      ],
+                    ),
+                  ),
+
+                  // Bottom Action Bar: Apply Filters (X) & Clear All (Overflow Protected)
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: SizedBox(
+                          height: 48,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF045435),
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: () {
+                              setState(() {});
+                              Navigator.pop(context);
+                            },
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Apply Filters ($activeFiltersCount)',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 1,
+                        child: SizedBox(
+                          height: 48,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              side: const BorderSide(color: Color(0xFF045435), width: 1.2),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: () {
+                              setModalState(() {
+                                _filterPilgrimageType = 'Umrah';
+                                _filterDuration = null;
+                                _filterMakkahStay = '6 Nights';
+                                _filterMadinahStay = '6 Nights';
+                                _filterPriceRange = const RangeValues(20000, 250000);
+                                _filterCategory = 'All';
+                                _selectedFeaturedCategory = 'All';
+                                _filterHaramDistance = 'Any';
+                                _filterHaramDistanceOption = 'Any Distance';
+                              });
+                              setState(() {});
+                            },
+                            child: const Text(
+                              'Clear All',
+                              style: TextStyle(
+                                color: Color(0xFF045435),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // SORT PACKAGES MODAL (MATCHING SCREENSHOT 2)
+  void _showSortBottomSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) {
+        final sortOptions = [
+          {
+            'label': 'Recommended for you',
+            'icon': Icons.verified_outlined,
+          },
+          {
+            'label': 'Price: Low to High',
+            'icon': Icons.monetization_on_outlined,
+          },
+          {
+            'label': 'Price: High to Low',
+            'icon': Icons.monetization_on_outlined,
+          },
+          {
+            'label': 'Nearest Departure Date',
+            'icon': Icons.calendar_today_outlined,
+          },
+          {
+            'label': 'Shortest Duration',
+            'icon': Icons.schedule_outlined,
+          },
+          {
+            'label': 'Nearest Hotel to Haram',
+            'icon': Icons.location_on_outlined,
+          },
+          {
+            'label': 'Most Popular',
+            'icon': Icons.local_fire_department_outlined,
+          },
+        ];
+
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.65,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Title Bar
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: const [
+                          Icon(Icons.swap_vert_rounded, color: Color(0xFF045435), size: 24),
+                          SizedBox(width: 8),
+                          Text(
+                            'Sort Packages',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B)),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  // Options List (Scrollable & Overflow Protected)
+                  Expanded(
+                    child: ListView(
+                      physics: const BouncingScrollPhysics(),
+                      children: sortOptions.map((opt) {
+                        final String label = opt['label'] as String;
+                        final IconData icon = opt['icon'] as IconData;
+                        final isSelected = _selectedSortOption == label;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: InkWell(
+                            onTap: () {
+                              setModalState(() {
+                                _selectedSortOption = label;
+                              });
+                            },
+                            borderRadius: BorderRadius.circular(14),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 200),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: isSelected ? const Color(0xFFE6F4EA) : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    icon,
+                                    size: 21,
+                                    color: isSelected ? const Color(0xFF045435) : const Color(0xFF475569),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      label,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
+                                        color: isSelected ? const Color(0xFF045435) : const Color(0xFF1E293B),
+                                      ),
+                                    ),
+                                  ),
+                                  if (isSelected)
+                                    const Icon(
+                                      Icons.check_circle_rounded,
+                                      size: 20,
+                                      color: Color(0xFF045435),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Apply Sort Button
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF045435),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () {
+                        setState(() {});
+                        Navigator.pop(context);
+                      },
+                      child: const Text(
+                        'Apply Sort',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildFilterSectionHeader({required IconData icon, required String title}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE6F4EA),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: const Color(0xFF045435), size: 18),
+          const SizedBox(width: 8),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF045435),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

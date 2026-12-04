@@ -497,6 +497,94 @@ Error: $error
     return null;
   }
 
+  /// Search Hotels in DB (`makkah_hotels` or `madinah_hotels` tables) via Flask `/api/hotels/<city>?search=<query>`
+  static Future<List<Map<String, dynamic>>> searchHotels({
+    required String city, // 'makkah', 'madinah', 'najaf'
+    String search = '',
+  }) async {
+    final cityParam = city.toLowerCase().trim();
+    final searchParam = search.trim();
+
+    final endpoint = cityParam.isEmpty
+        ? '/api/hotels?search=${Uri.encodeComponent(searchParam)}'
+        : '/api/hotels/$cityParam?search=${Uri.encodeComponent(searchParam)}';
+
+    final flaskData = await _requestFlask('GET', endpoint);
+
+    if (flaskData != null && (flaskData['success'] == true || flaskData['status'] == 'success')) {
+      final list = flaskData['hotels'] as List<dynamic>?;
+      if (list != null && list.isNotEmpty) {
+        return list.map((e) {
+          final m = Map<String, dynamic>.from(e);
+          final String hName = (m['hotel_name'] ?? m['name'] ?? '').toString();
+          final dynamic dist = m['walking_distance'] ?? m['distance'];
+          String distStr = '200 meters';
+          if (dist != null) {
+            final rawDist = dist.toString().trim();
+            if (rawDist.isNotEmpty) {
+              if (RegExp(r'^\d+$').hasMatch(rawDist)) {
+                distStr = '$rawDist meters';
+              } else {
+                distStr = rawDist;
+                if (!distStr.contains('m') && !distStr.contains('meter')) {
+                  distStr = '$distStr meters';
+                }
+              }
+            }
+          }
+          return {
+            'id': m['id'],
+            'hotel_name': hName,
+            'name': hName,
+            'walking_distance': distStr,
+            'distance': distStr,
+          };
+        }).toList();
+      }
+    }
+
+    // Default Fallback matching DB schema columns from user's phpMyAdmin table
+    final defaultHotels = {
+      'makkah': [
+        {'hotel_name': 'Dar Al Ghufran - Al Safwah Towers Hotel', 'walking_distance': '210 meters'},
+        {'hotel_name': 'Al Marwa Rayhaan by Rotana', 'walking_distance': '220 meters'},
+        {'hotel_name': 'Dar Al Tawhid InterContinental', 'walking_distance': '240 meters'},
+        {'hotel_name': 'Al-Maqam al-Sakani Hotel', 'walking_distance': '260 meters'},
+        {'hotel_name': 'Al Massa Hotel', 'walking_distance': '270 meters'},
+        {'hotel_name': 'Dar Al Eiman Royal Hotel', 'walking_distance': '270 meters'},
+        {'hotel_name': 'Mira Saha Hotel', 'walking_distance': '280 meters'},
+        {'hotel_name': 'Abdul Aziz Abbas Huwait Hotel 1', 'walking_distance': '310 meters'},
+        {'hotel_name': 'Swissôtel Makkah', 'walking_distance': '310 meters'},
+        {'hotel_name': 'Mövenpick Hotel & Residence Hajar Tower Makkah', 'walking_distance': '310 meters'},
+        {'hotel_name': 'Conrad Jabal Omar Makkah', 'walking_distance': '340 meters'},
+      ],
+      'madinah': [
+        {'hotel_name': 'Anwar Al Madinah Mövenpick (5-Star)', 'walking_distance': '150 meters'},
+        {'hotel_name': 'Pullman Zamzam Madina (5-Star)', 'walking_distance': '100 meters'},
+        {'hotel_name': 'Dar Al Taqwa Hotel Madinah (5-Star)', 'walking_distance': '50 meters'},
+        {'hotel_name': 'Oberoi Hotel Madinah (5-Star)', 'walking_distance': '120 meters'},
+        {'hotel_name': 'Crowne Plaza Madinah (5-Star)', 'walking_distance': '200 meters'},
+        {'hotel_name': 'Shahd Al Madinah Hotel (5-Star)', 'walking_distance': '80 meters'},
+        {'hotel_name': 'Madinah Hilton Hotel (5-Star)', 'walking_distance': '100 meters'},
+        {'hotel_name': 'Saja Al Madinah Hotel (4-Star)', 'walking_distance': '400 meters'},
+        {'hotel_name': 'Taiba Front Hotel Madinah (4-Star)', 'walking_distance': '250 meters'},
+      ],
+      'najaf': [
+        {'hotel_name': 'Dar Al-Kafil Najaf Hotel (5-Star)', 'walking_distance': '100 meters'},
+        {'hotel_name': 'Qasr Al-Dur Najaf Hotel (5-Star)', 'walking_distance': '150 meters'},
+        {'hotel_name': 'Zamzam Najaf Hotel (4-Star)', 'walking_distance': '200 meters'},
+      ],
+    };
+
+    final cityList = defaultHotels[cityParam] ?? defaultHotels['makkah']!;
+    if (searchParam.isEmpty) return cityList;
+
+    return cityList.where((h) {
+      final name = h['hotel_name']!.toLowerCase();
+      return name.contains(searchParam.toLowerCase());
+    }).toList();
+  }
+
   // --------------------------------------------------------------------------
   // 5. PACKAGES, ITINERARIES & PERKS CRUD (`/api/packages/...`)
   // --------------------------------------------------------------------------

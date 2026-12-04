@@ -132,15 +132,21 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
   final _makkahHotelController = TextEditingController();
   String _makkahNights = '4 Nights';
   final _makkahDistanceController = TextEditingController();
+  List<Map<String, dynamic>> _makkahHotelSuggestions = [];
+  bool _showMakkahHotelSuggestions = false;
 
   final _madinahHotelController = TextEditingController();
   String _madinahNights = '3 Nights';
   final _madinahDistanceController = TextEditingController();
+  List<Map<String, dynamic>> _madinahHotelSuggestions = [];
+  bool _showMadinahHotelSuggestions = false;
 
   // Hotel 3 (Najaf) State Variables
   final _najafHotelController = TextEditingController();
   String _najafNights = '2 Nights';
   final _najafDistanceController = TextEditingController();
+  List<Map<String, dynamic>> _najafHotelSuggestions = [];
+  bool _showNajafHotelSuggestions = false;
 
   // Step 3: Transport, Catering & Dynamic Destination Perks
   String _selectedTransport = 'Shared AC Bus';
@@ -1491,7 +1497,138 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
     );
   }
 
-  // STEP 2: HOTELS, DESTINATION TYPE & POSTER UPLOADS
+  // Reusable Live DB Hotel Search Autocomplete Bar Helper
+  Widget _buildHotelSearchField({
+    required String labelText,
+    required String city, // 'makkah', 'madinah', 'najaf'
+    required TextEditingController hotelController,
+    required TextEditingController distanceController,
+    required List<Map<String, dynamic>> suggestions,
+    required bool showSuggestions,
+    required ValueChanged<bool> onToggleSuggestions,
+    required ValueChanged<List<Map<String, dynamic>>> onUpdateSuggestions,
+    required String hintText,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildFieldLabel(labelText, isRequired: true),
+        const SizedBox(height: 6),
+        TextFormField(
+          controller: hotelController,
+          style: const TextStyle(
+              fontSize: 13, color: Color(0xFF064E3B), fontWeight: FontWeight.bold),
+          onChanged: (val) async {
+            if (val.trim().isNotEmpty) {
+              final results =
+                  await ApiService.searchHotels(city: city, search: val);
+              setState(() {
+                onUpdateSuggestions(results);
+                onToggleSuggestions(true);
+              });
+            } else {
+              setState(() {
+                onUpdateSuggestions([]);
+                onToggleSuggestions(false);
+              });
+            }
+          },
+          onTap: () async {
+            final results =
+                await ApiService.searchHotels(city: city, search: hotelController.text);
+            setState(() {
+              onUpdateSuggestions(results);
+              onToggleSuggestions(true);
+            });
+          },
+          decoration: _buildInputDecoration(
+            hint: hintText,
+            icon: Icons.search_rounded,
+          ).copyWith(
+            suffixIcon: hotelController.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, size: 18, color: Color(0xFF94A3B8)),
+                    onPressed: () {
+                      setState(() {
+                        hotelController.clear();
+                        distanceController.clear();
+                        onToggleSuggestions(false);
+                      });
+                    },
+                  )
+                : null,
+          ),
+        ),
+
+        // Autocomplete Suggestion Dropdown List
+        if (showSuggestions && suggestions.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 180),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                  color: const Color(0xFF064E3B).withOpacity(0.35), width: 1.2),
+              boxShadow: const [
+                BoxShadow(
+                  color: Colors.black12,
+                  blurRadius: 8,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: ListView.separated(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: suggestions.length,
+              separatorBuilder: (context, index) =>
+                  const Divider(height: 1, color: Color(0xFFE2E8F0)),
+              itemBuilder: (context, index) {
+                final hotel = suggestions[index];
+                final hName =
+                    (hotel['hotel_name'] ?? hotel['name'] ?? '').toString();
+                final hDist =
+                    (hotel['walking_distance'] ?? hotel['distance'] ?? '')
+                        .toString();
+
+                return ListTile(
+                  dense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  leading: const Icon(Icons.hotel_rounded,
+                      color: Color(0xFF064E3B), size: 18),
+                  title: Text(
+                    hName,
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF064E3B)),
+                  ),
+                  subtitle: Text(
+                    '📍 Walking Distance: $hDist',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF047857),
+                        fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    setState(() {
+                      hotelController.text = hName;
+                      distanceController.text = hDist;
+                      onToggleSuggestions(false);
+                    });
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  // STEP 2: HOTELS, DESTINATION TYPE & SEARCH
   Widget _buildStep2HotelsAndStays() {
     final isBaghdad = _selectedDestinationType.contains('Baghdad');
 
@@ -1502,7 +1639,7 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
         _buildSectionHeader(
           title: 'Step 2: Destination & Hotel Accommodations',
           subtitle:
-              'Configure pilgrimage destination type, hotel stays & durations.',
+              'Search hotels from DB & auto-fill walking distance from Haram.',
           icon: Icons.hotel_rounded,
         ),
         const SizedBox(height: 14),
@@ -1558,19 +1695,22 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            _buildFieldLabel(
-                isBaghdad ? 'Baghdad Hotel Name' : 'Makkah Hotel Name',
-                isRequired: false),
-            const SizedBox(height: 6),
-            TextFormField(
-              controller: _makkahHotelController,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-              decoration: _buildInputDecoration(
-                  hint: isBaghdad
-                      ? 'e.g. Grand Millennium Baghdad'
-                      : 'e.g. Pullman Zamzam Makkah',
-                  icon: Icons.hotel_class),
+
+            // Makkah/Baghdad Live DB Hotel Search Bar
+            _buildHotelSearchField(
+              labelText: isBaghdad ? 'Baghdad Hotel Name' : 'Makkah Hotel Name',
+              city: isBaghdad ? 'baghdad' : 'makkah',
+              hotelController: _makkahHotelController,
+              distanceController: _makkahDistanceController,
+              suggestions: _makkahHotelSuggestions,
+              showSuggestions: _showMakkahHotelSuggestions,
+              onToggleSuggestions: (val) => _showMakkahHotelSuggestions = val,
+              onUpdateSuggestions: (val) => _makkahHotelSuggestions = val,
+              hintText: isBaghdad
+                  ? 'Search Baghdad hotel from DB...'
+                  : 'Type to search Makkah hotel from DB...',
             ),
+
             const SizedBox(height: 12),
             Row(
               children: [
@@ -1599,21 +1739,28 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
                 ),
               ],
             ),
+
             const SizedBox(height: 12),
+
+            // Read-Only Auto-Filled Walking Distance
             _buildFieldLabel(
-                isBaghdad
-                    ? 'Walking Distance to Shrine / Sanctuary'
-                    : 'Walking Distance to Kaaba / Haram',
-                isRequired: false),
+              isBaghdad
+                  ? 'Walking Distance to Shrine'
+                  : 'Walking Distance to Kaaba / Haram',
+              isRequired: true,
+            ),
             const SizedBox(height: 6),
             TextFormField(
               controller: _makkahDistanceController,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+              readOnly: true, // Auto-filled from DB & Read-only
+              style: const TextStyle(
+                  fontSize: 13, color: Color(0xFF064E3B), fontWeight: FontWeight.bold),
               decoration: _buildInputDecoration(
-                  hint: isBaghdad
-                      ? 'e.g. 200m to Shrine of Sheikh Abdul Qadir Gilani (RA)'
-                      : 'e.g. 100 meters (Direct Clock Tower Access)',
-                  icon: Icons.directions_walk_rounded),
+                hint: 'Auto-filled based on selected hotel',
+                icon: Icons.directions_walk_rounded,
+              ).copyWith(
+                fillColor: const Color(0xFFF3F4F6),
+              ),
             ),
           ],
         ),
@@ -1641,19 +1788,22 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            _buildFieldLabel(
-                isBaghdad ? 'Karbala Hotel Name' : 'Madinah Hotel Name',
-                isRequired: false),
-            const SizedBox(height: 6),
-            TextFormField(
-              controller: _madinahHotelController,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-              decoration: _buildInputDecoration(
-                  hint: isBaghdad
-                      ? 'e.g. Al-Baraka Royal Karbala Hotel'
-                      : 'e.g. Anwar Al Madinah Mövenpick',
-                  icon: Icons.hotel_class),
+
+            // Madinah/Karbala Live DB Hotel Search Bar
+            _buildHotelSearchField(
+              labelText: isBaghdad ? 'Karbala Hotel Name' : 'Madinah Hotel Name',
+              city: isBaghdad ? 'karbala' : 'madinah',
+              hotelController: _madinahHotelController,
+              distanceController: _madinahDistanceController,
+              suggestions: _madinahHotelSuggestions,
+              showSuggestions: _showMadinahHotelSuggestions,
+              onToggleSuggestions: (val) => _showMadinahHotelSuggestions = val,
+              onUpdateSuggestions: (val) => _madinahHotelSuggestions = val,
+              hintText: isBaghdad
+                  ? 'Search Karbala hotel from DB...'
+                  : 'Type to search Madinah hotel from DB...',
             ),
+
             const SizedBox(height: 12),
             Row(
               children: [
@@ -1682,21 +1832,28 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
                 ),
               ],
             ),
+
             const SizedBox(height: 12),
+
+            // Read-Only Auto-Filled Walking Distance
             _buildFieldLabel(
-                isBaghdad
-                    ? 'Walking Distance to Shrine'
-                    : 'Walking Distance to Roza Mubarak',
-                isRequired: false),
+              isBaghdad
+                  ? 'Walking Distance to Shrine'
+                  : 'Walking Distance to Roza Mubarak',
+              isRequired: true,
+            ),
             const SizedBox(height: 6),
             TextFormField(
               controller: _madinahDistanceController,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+              readOnly: true, // Auto-filled from DB & Read-only
+              style: const TextStyle(
+                  fontSize: 13, color: Color(0xFF064E3B), fontWeight: FontWeight.bold),
               decoration: _buildInputDecoration(
-                  hint: isBaghdad
-                      ? 'e.g. 150m to Holy Shrine of Imam Hussain (AS)'
-                      : 'e.g. 150 meters (2-min walk to Gates)',
-                  icon: Icons.directions_walk_rounded),
+                hint: 'Auto-filled based on selected hotel',
+                icon: Icons.directions_walk_rounded,
+              ).copyWith(
+                fillColor: const Color(0xFFF3F4F6),
+              ),
             ),
           ],
         ),
@@ -1722,15 +1879,20 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              _buildFieldLabel('Najaf Hotel Name', isRequired: false),
-              const SizedBox(height: 6),
-              TextFormField(
-                controller: _najafHotelController,
-                style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-                decoration: _buildInputDecoration(
-                    hint: 'e.g. Dar Al-Kafil Najaf Hotel',
-                    icon: Icons.hotel_class),
+
+              // Najaf Live DB Hotel Search Bar
+              _buildHotelSearchField(
+                labelText: 'Najaf Hotel Name',
+                city: 'najaf',
+                hotelController: _najafHotelController,
+                distanceController: _najafDistanceController,
+                suggestions: _najafHotelSuggestions,
+                showSuggestions: _showNajafHotelSuggestions,
+                onToggleSuggestions: (val) => _showNajafHotelSuggestions = val,
+                onUpdateSuggestions: (val) => _najafHotelSuggestions = val,
+                hintText: 'Search Najaf hotel from DB...',
               ),
+
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -1760,14 +1922,21 @@ class _CreatePackageScreenState extends State<CreatePackageScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              _buildFieldLabel('Walking Distance to Shrine'),
+
+              // Read-Only Auto-Filled Walking Distance
+              _buildFieldLabel('Walking Distance to Shrine', isRequired: true),
               const SizedBox(height: 6),
               TextFormField(
                 controller: _najafDistanceController,
-                style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+                readOnly: true, // Auto-filled from DB & Read-only
+                style: const TextStyle(
+                    fontSize: 13, color: Color(0xFF064E3B), fontWeight: FontWeight.bold),
                 decoration: _buildInputDecoration(
-                    hint: 'e.g. 100m to Holy Shrine of Imam Ali (AS)',
-                    icon: Icons.directions_walk_rounded),
+                  hint: 'Auto-filled based on selected hotel',
+                  icon: Icons.directions_walk_rounded,
+                ).copyWith(
+                  fillColor: const Color(0xFFF3F4F6),
+                ),
               ),
             ],
           ),

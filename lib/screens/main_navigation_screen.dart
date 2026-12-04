@@ -5,17 +5,14 @@ import '../agent/screens/agent_analytics_screen.dart';
 import '../agent/screens/agent_dashboard_screen.dart';
 import '../agent/screens/agent_packages_screen.dart';
 import '../agent/screens/agent_profile_screen.dart';
-import '../agent/screens/agent_bookings_screen.dart';
 import '../models/user_role.dart';
 import '../pilgrim/screens/ai_assistant_screen.dart';
 import '../pilgrim/screens/bookings_screen.dart';
 import '../pilgrim/screens/home_screen.dart';
-import '../pilgrim/screens/packages_screen.dart';
 import '../pilgrim/screens/profile_screen.dart';
 import '../pilgrim/screens/wishlist_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/crescent_mosque_logo.dart';
-import '../widgets/package_ai_bot_sheet.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   final UserRole initialRole;
@@ -169,22 +166,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     return [
       HomeScreen(
         userData: widget.userData,
-        onViewAllPackagesTap: () => setState(() => _currentIndex = 1),
-      ),
-      PackagesScreen(
-        userData: widget.userData,
-        onBackTap: () => setState(() => _currentIndex = 0),
       ),
       BookingsScreen(
         isGuest: isGuest,
       ),
       WishlistScreen(
-        onExplorePackagesTap: () => setState(() => _currentIndex = 1),
+        onExplorePackagesTap: () => setState(() => _currentIndex = 0),
         isGuest: isGuest,
       ),
       ProfileScreen(
         userData: widget.userData,
-        onViewAllBookingsTap: () => setState(() => _currentIndex = 2),
+        onViewAllBookingsTap: () => setState(() => _currentIndex = 1),
         currentRole: _currentRole,
         onSwitchRole: _switchUserRole,
       ),
@@ -221,53 +213,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       backgroundColor: AppColors.background,
       extendBody: true, // Content extends behind navigation bar
       drawer: _buildAppDrawer(),
-      body: Stack(
-        children: [
-          // Active Screen Tab Content
-          IndexedStack(
-            index: _currentIndex,
-            children: pages,
-          ),
-
-          // Hovering Floating AI Bot Capsule Button across ALL screens!
-          _buildHoveringAiButton(),
-        ],
+      body: IndexedStack(
+        index: _currentIndex,
+        children: pages,
       ),
       bottomNavigationBar: _buildRoundedSquareBottomNavBar(isAgent),
-    );
-  }
-
-  // Pure Floating Bot Icon (No background circular shape, transparent container)
-  Widget _buildHoveringAiButton() {
-    return Positioned(
-      bottom: 84, // Anchored nicely above floating bottom nav bar
-      right: 16,
-      child: GestureDetector(
-        onTap: () {
-          PackageAiBotSheet.show(
-            context,
-            packagesList: _masterCatalogPackages,
-          );
-        },
-        child: Image.asset(
-          'assets/images/bot.png',
-          width: 56,
-          height: 56,
-          fit: BoxFit.contain,
-          errorBuilder: (context, error, stackTrace) => Container(
-            padding: const EdgeInsets.all(12),
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.auto_awesome_rounded,
-              color: AppColors.royalGold,
-              size: 28,
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -416,10 +366,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       {
         'label': 'Home',
         'icon': HugeIcons.strokeRoundedHome01,
-      },
-      {
-        'label': 'Packages',
-        'icon': HugeIcons.strokeRoundedLuggage01,
       },
       {
         'label': 'Bookings',
