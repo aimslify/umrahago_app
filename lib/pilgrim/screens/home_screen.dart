@@ -79,6 +79,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String _searchQuery = '';
   bool _isLoadingLivePackages = true;
   List<Map<String, dynamic>> _liveApiPackages = [];
+  double? _userLatitude;
+  double? _userLongitude;
 
   // Animated Search Bar Hint Text, Filter & Sort State
   final TextEditingController _searchController = TextEditingController();
@@ -147,6 +149,8 @@ class _HomeScreenState extends State<HomeScreen> {
       category: _selectedFeaturedCategory == 'All'
           ? null
           : _selectedFeaturedCategory,
+      lat: _userLatitude,
+      lng: _userLongitude,
     );
 
     if (mounted) {
@@ -575,6 +579,9 @@ class _HomeScreenState extends State<HomeScreen> {
             timeLimit: Duration(seconds: 8),
           ),
         );
+
+        _userLatitude = position.latitude;
+        _userLongitude = position.longitude;
 
         // Reverse Geocode Coordinates to City and Country
         final url = Uri.parse(

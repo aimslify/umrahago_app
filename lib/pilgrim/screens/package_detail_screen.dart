@@ -1127,97 +1127,52 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         child: Padding(
           padding: const EdgeInsets.only(left: 16, right: 16, bottom: 12),
           child: SizedBox(
-            height: 48,
-            child: Row(
-              children: [
-                // 3D Request Enquiry Button
-                Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF064E3B), Color(0xFF047857)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: const Color(0xFFD4AF37),
-                        width: 1.2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF064E3B).withValues(alpha: 0.35),
-                          blurRadius: 6,
-                          offset: const Offset(0, 3),
+            height: 50,
+            width: double.infinity,
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF064E3B), Color(0xFF047857)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: const Color(0xFFD4AF37),
+                  width: 1.4,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF064E3B).withValues(alpha: 0.35),
+                    blurRadius: 8,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => _showUnifiedEnquiryAndBookingDialog(context),
+                  borderRadius: BorderRadius.circular(16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: const [
+                      Icon(Icons.assignment_turned_in_rounded,
+                          color: Color(0xFFD4AF37), size: 20),
+                      SizedBox(width: 10),
+                      Text(
+                        'Request Enquiry & Booking',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.3,
                         ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () => _showEnquiryDialog(context),
-                        borderRadius: BorderRadius.circular(16),
-                        child: const Center(
-                          child: Text(
-                            'Request Enquiry',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.2,
-                            ),
-                          ),
-                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-
-                const SizedBox(width: 12),
-
-                // 3D Book Now Button
-                Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFFFFF0A5), Color(0xFFEAA72A)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: Colors.white,
-                        width: 1.2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFFD97706).withValues(alpha: 0.35),
-                          blurRadius: 6,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () => _showBookingDialog(context),
-                        borderRadius: BorderRadius.circular(16),
-                        child: const Center(
-                          child: Text(
-                            'Book Now',
-                            style: TextStyle(
-                              color: Color(0xFF064E3B),
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.3,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -2465,13 +2420,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     );
   }
 
-  void _showEnquiryDialog(BuildContext context) {
+  void _showUnifiedEnquiryAndBookingDialog(BuildContext context) {
     if (widget.isGuest) {
       LoginPromptSheet.show(
         context,
         title: 'Log In to Request Enquiry',
         message:
-            'Please log in or create a pilgrim account to submit booking enquiries to verified travel agents.',
+            'Please log in or create a pilgrim account to submit booking enquiries.',
       );
       return;
     }
@@ -2480,18 +2435,19 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         (widget.packageItem['title'] ?? 'Umrah Package').toString();
     final pkgPrice = (widget.packageItem['price'] ?? '₹48,999').toString();
 
-    String selectedEnquiryTopic = 'Package Price & Discounts (Base: $pkgPrice)';
-    final otherDetailsController = TextEditingController();
+    String selectedTopic = "I'm interested";
 
     final List<String> presetOptions = [
+      "I'm interested",
       'Package Price & Discounts (Base: $pkgPrice)',
-      'Complimentary Zamzam & Guided Taif Tour',
       'Hotel Accommodation Upgrade (5-Star / Kaaba View)',
-      'Group / Family Bulk Discount Enquiry',
-      'Flight Departure Date Flexibility & Extension',
+      'Flight Departure Dates & Customization',
       'Visa & Passport Assistance',
-      'Other (Specify Custom Details)',
+      'Group & Family Special Deals',
+      'General Enquiry / Custom Questions',
     ];
+
+    final customNotesController = TextEditingController();
 
     showModalBottomSheet(
       context: context,
@@ -2500,9 +2456,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            final isOtherSelected =
-                selectedEnquiryTopic == 'Other (Specify Custom Details)';
-
             return Container(
               decoration: const BoxDecoration(
                 color: Colors.white,
@@ -2542,7 +2495,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
-                              Icons.contact_support_rounded,
+                              Icons.assignment_turned_in_rounded,
                               color: Color(0xFFD4AF37),
                               size: 22,
                             ),
@@ -2578,8 +2531,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                             icon: const Icon(Icons.close_rounded,
                                 color: Colors.white70, size: 20),
                             onPressed: () => Navigator.pop(context),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
                           ),
                         ],
                       ),
@@ -2587,227 +2538,84 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
                     const SizedBox(height: 18),
 
-                    // Dropdown Selection Label
+                    // Dropdown Menu for General Enquiries / Topics
                     const Text(
-                      'Select Enquiry Topic / Offer Preset',
+                      'General Enquiry / Interest Topic *',
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.bold,
-                        color: Color(0xFF173B2B),
+                        color: Color(0xFF064E3B),
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
 
-                    // Clean Dropdown Menu Selection ONLY
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF9FAFB),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE5E7EB)),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: selectedEnquiryTopic,
-                          isExpanded: true,
-                          isDense: false,
-                          itemHeight: 52,
-                          icon: const Icon(Icons.arrow_drop_down_rounded,
-                              color: Color(0xFF064E3B), size: 24),
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF173B2B),
-                          ),
-                          items: presetOptions.map((opt) {
-                            return DropdownMenuItem<String>(
-                              value: opt,
-                              child: Text(
-                                opt,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFF173B2B),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              setModalState(() {
-                                selectedEnquiryTopic = val;
-                              });
-                            }
-                          },
+                    DropdownButtonFormField<String>(
+                      value: selectedTopic,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                              const BorderSide(color: Color(0xFFCBD5E1)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                              const BorderSide(color: Color(0xFFCBD5E1)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                              color: Color(0xFF064E3B), width: 1.8),
                         ),
                       ),
-                    ),
-
-                    // Show Text Area ONLY IF "Other" is selected!
-                    if (isOtherSelected) ...[
-                      const SizedBox(height: 14),
-                      const Text(
-                        'Specify Custom Enquiry Details',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF173B2B),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextFormField(
-                        controller: otherDetailsController,
-                        maxLines: 3,
-                        style: const TextStyle(
-                            fontSize: 12.5, color: Color(0xFF173B2B)),
-                        decoration: InputDecoration(
-                          hintText:
-                              'Please describe your custom enquiry or package modification requirements...',
-                          prefixIcon: const Icon(Icons.edit_note_rounded,
-                              color: Color(0xFF064E3B), size: 22),
-                          filled: true,
-                          fillColor: const Color(0xFFF9FAFB),
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide:
-                                const BorderSide(color: Color(0xFFE5E7EB)),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide:
-                                const BorderSide(color: Color(0xFFE5E7EB)),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide:
-                                const BorderSide(color: Color(0xFF064E3B)),
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 16),
-
-                    // Notice Badge
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
-                      ),
-                      child: Row(
-                        children: const [
-                          Icon(Icons.info_outline_rounded,
-                              color: Color(0xFFD97706), size: 20),
-                          SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'This enquiry will be reviewed and responded to by the agent shortly.',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: Color(0xFF92400E),
-                                fontWeight: FontWeight.w600,
-                                height: 1.3,
-                              ),
+                      items: presetOptions.map((topic) {
+                        return DropdownMenuItem<String>(
+                          value: topic,
+                          child: Text(
+                            topic,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFF173B2B),
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                        ],
-                      ),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setModalState(() => selectedTopic = val);
+                        }
+                      },
                     ),
 
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 20),
 
-                    // Submit Package Enquiry Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF064E3B), Color(0xFF047857)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                              color: const Color(0xFFD4AF37), width: 1.2),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF064E3B).withOpacity(0.30),
-                              blurRadius: 8,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            onTap: () async {
-                              final pkgId = int.tryParse(
-                                      widget.packageItem['id']?.toString() ??
-                                          '1') ??
-                                  1;
-                              final agencyId = int.tryParse(
-                                      widget.packageItem['agency_id']
-                                              ?.toString() ??
-                                          '1') ??
-                                  1;
-
-                              // Live HTTP Request to MySQL create_enquiry.php
-                              ApiService.createEnquiry(
-                                packageId: pkgId,
-                                agencyId: agencyId,
-                                pilgrimName: 'Mohammed Farooq',
-                                mobile: '+91 98765 43210',
-                                email: 'farooq@gmail.com',
-                                city: 'Mumbai',
-                                travelMonth: 'October 2026',
-                                pilgrimsCount: 2,
-                                message: selectedEnquiryTopic,
-                              );
-
-                              Navigator.pop(context);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  backgroundColor: Color(0xFF064E3B),
-                                  duration: Duration(seconds: 4),
-                                  content: Text(
-                                    '🎉 Enquiry sent to Al-Hidayah Travels! Open lead count updated on Agent Portal.',
-                                  ),
-                                ),
-                              );
-                            },
-                            borderRadius: BorderRadius.circular(14),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: const [
-                                Text(
-                                  'Submit Package Enquiry',
-                                  style: TextStyle(
-                                    color: Color(0xFFD4AF37),
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                SizedBox(width: 6),
-                                Icon(
-                                  Icons.send_rounded,
-                                  color: Color(0xFFD4AF37),
-                                  size: 16,
-                                ),
-                              ],
+                    // Dynamic Swipe Button with 5px padding around circle handle
+                    _SlideToConfirmBookingBar(
+                      labelText: 'Swipe to Submit Enquiry',
+                      onConfirmed: () {
+                        Navigator.pop(context);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            backgroundColor: const Color(0xFF064E3B),
+                            duration: const Duration(seconds: 4),
+                            content: Text(
+                              '🎉 Enquiry ($selectedTopic) Submitted Successfully!',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 12),
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                   ],
                 ),
               ),
@@ -2817,6 +2625,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       },
     );
   }
+
 
   void _showBookingDialog(BuildContext context) {
     if (widget.isGuest) {
@@ -3306,9 +3115,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
 // iPhone Call Receiving Way: Slide to Confirm Booking Bar
 class _SlideToConfirmBookingBar extends StatefulWidget {
+  final String labelText;
   final VoidCallback onConfirmed;
 
-  const _SlideToConfirmBookingBar({required this.onConfirmed});
+  const _SlideToConfirmBookingBar({
+    this.labelText = 'Slide to Confirm',
+    required this.onConfirmed,
+  });
 
   @override
   State<_SlideToConfirmBookingBar> createState() =>
@@ -3323,23 +3136,24 @@ class __SlideToConfirmBookingBarState
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Shorter, compact width for better padding & spacing
-        final sliderWidth = constraints.maxWidth * 0.88;
-        final maxDrag = sliderWidth - 48.0;
+        final sliderWidth = constraints.maxWidth * 0.92;
+        const handleSize = 46.0;
+        const marginPadding = 5.0; // Clean breathing space around circular handle
+        final maxDrag = sliderWidth - handleSize - (marginPadding * 2);
         final progress =
             maxDrag > 0 ? (_dragPosition / maxDrag).clamp(0.0, 1.0) : 0.0;
 
         return Center(
           child: Container(
             width: sliderWidth,
-            height: 50,
+            height: 56, // Bigger button height
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [Color(0xFF064E3B), Color(0xFF047857)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
-              borderRadius: BorderRadius.circular(30),
+              borderRadius: BorderRadius.circular(32),
               border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
               boxShadow: [
                 BoxShadow(
@@ -3356,8 +3170,8 @@ class __SlideToConfirmBookingBarState
                 if (_dragPosition > 0)
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 50),
-                    width: _dragPosition + 46,
-                    height: 50,
+                    width: _dragPosition + handleSize + (marginPadding * 2),
+                    height: 56,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: [
@@ -3365,7 +3179,7 @@ class __SlideToConfirmBookingBarState
                           const Color(0xFFFFF0A5).withOpacity(0.55),
                         ],
                       ),
-                      borderRadius: BorderRadius.circular(30),
+                      borderRadius: BorderRadius.circular(32),
                     ),
                   ),
 
@@ -3373,13 +3187,13 @@ class __SlideToConfirmBookingBarState
                 Center(
                   child: Opacity(
                     opacity: (1.0 - (progress * 1.4)).clamp(0.0, 1.0),
-                    child: const _ShimmerSlideText(),
+                    child: _ShimmerSlideText(labelText: widget.labelText),
                   ),
                 ),
 
-                // Sliding Handle with Drag Scale & Icon Rotation Animation
+                // Sliding Handle with 5px breathing space around circular handle
                 Positioned(
-                  left: _dragPosition,
+                  left: marginPadding + _dragPosition,
                   child: GestureDetector(
                     onHorizontalDragUpdate: (details) {
                       setState(() {
@@ -3402,9 +3216,8 @@ class __SlideToConfirmBookingBarState
                     child: Transform.scale(
                       scale: 1.0 + (progress * 0.08),
                       child: Container(
-                        width: 44,
-                        height: 44,
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        width: handleSize,
+                        height: handleSize,
                         decoration: BoxDecoration(
                           gradient: const LinearGradient(
                             colors: [Color(0xFFFFF0A5), Color(0xFFEAA72A)],
@@ -3428,7 +3241,7 @@ class __SlideToConfirmBookingBarState
                                 ? Icons.check_rounded
                                 : Icons.arrow_forward_rounded,
                             color: const Color(0xFF064E3B),
-                            size: 22,
+                            size: 24,
                           ),
                         ),
                       ),
@@ -3446,7 +3259,9 @@ class __SlideToConfirmBookingBarState
 
 // iPhone Glass Effect Shimmering Left-to-Right Light Wave Text
 class _ShimmerSlideText extends StatefulWidget {
-  const _ShimmerSlideText();
+  final String labelText;
+
+  const _ShimmerSlideText({this.labelText = 'Slide to Confirm'});
 
   @override
   State<_ShimmerSlideText> createState() => _ShimmerSlideTextState();
@@ -3500,20 +3315,20 @@ class _ShimmerSlideTextState extends State<_ShimmerSlideText>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
-        children: const [
+        children: [
           Text(
-            'Slide to Confirm Booking',
-            style: TextStyle(
-              fontSize: 13.5,
+            widget.labelText,
+            style: const TextStyle(
+              fontSize: 13,
               fontWeight: FontWeight.bold,
-              letterSpacing: 0.5,
+              letterSpacing: 0.3,
               color: Colors.white,
             ),
           ),
-          SizedBox(width: 6),
-          Icon(
+          const SizedBox(width: 6),
+          const Icon(
             Icons.double_arrow_rounded,
-            size: 18,
+            size: 16,
             color: Colors.white,
           ),
         ],

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'location_utils.dart';
 
 /// Active API Target Environment Enum
 enum AppEnvironment {
@@ -343,9 +344,8 @@ Error: $error
             ? email.trim().toLowerCase()
             : 'pilgrim@umrahago.com');
 
-    final derivedCity = (city != null && city.trim().isNotEmpty)
-        ? city.trim()
-        : 'Bengaluru';
+    final derivedCity = LocationUtils.normalizeCityName(
+        (city != null && city.trim().isNotEmpty) ? city.trim() : 'Bengaluru');
     final derivedState = (state != null && state.trim().isNotEmpty)
         ? state.trim()
         : 'Karnataka';
@@ -596,6 +596,9 @@ Error: $error
     String? departureCity,
     int? agencyId,
     String? search,
+    double? lat,
+    double? lng,
+    double? radiusKm,
   }) async {
     final queryParams = <String, String>{
       if (category != null && category.isNotEmpty) 'category': category,
@@ -605,6 +608,9 @@ Error: $error
         'departure_city': departureCity,
       if (agencyId != null) 'agency_id': agencyId.toString(),
       if (search != null && search.isNotEmpty) 'search': search,
+      if (lat != null) 'lat': lat.toString(),
+      if (lng != null) 'lng': lng.toString(),
+      if (radiusKm != null) 'radius_km': radiusKm.toString(),
     };
 
     final queryString = queryParams.isNotEmpty
@@ -637,6 +643,7 @@ Error: $error
   /// Create New Package (Agent Portal: POST /api/packages or create_package.php)
   static Future<bool> createPackage({
     int agencyId = 1,
+    String? agencyName,
     required String title,
     required String category,
     required String destinationType,
@@ -665,6 +672,8 @@ Error: $error
   }) async {
     final payload = {
       'agency_id': agencyId,
+      if (agencyName != null && agencyName.isNotEmpty)
+        'agency_name': agencyName,
       'title': title.trim(),
       'category': category,
       'destination_type': destinationType,

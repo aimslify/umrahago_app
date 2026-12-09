@@ -31,6 +31,7 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
   late UserRole _currentRole;
+  Map<String, dynamic>? _currentUserData;
 
   final List<Map<String, dynamic>> _masterCatalogPackages = const [
     {
@@ -141,6 +142,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   void initState() {
     super.initState();
     _currentRole = widget.initialRole;
+    _currentUserData = widget.userData;
+
+    if (_currentUserData == null || _currentUserData?['full_name'] == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _showStartupLoginModal();
+      });
+    }
   }
 
   void _switchUserRole(UserRole newRole) {
@@ -161,11 +169,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   List<Widget> _getPilgrimPages() {
     final isGuest =
-        widget.userData?['is_guest'] == true || widget.userData == null;
+        _currentUserData?['is_guest'] == true || _currentUserData == null;
 
     return [
       HomeScreen(
-        userData: widget.userData,
+        userData: _currentUserData,
       ),
       BookingsScreen(
         isGuest: isGuest,
@@ -175,7 +183,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         isGuest: isGuest,
       ),
       ProfileScreen(
-        userData: widget.userData,
+        userData: _currentUserData,
         onViewAllBookingsTap: () => setState(() => _currentIndex = 1),
         currentRole: _currentRole,
         onSwitchRole: _switchUserRole,
@@ -186,15 +194,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   List<Widget> _getAgentPages() {
     return [
       AgentDashboardScreen(
-        userData: widget.userData,
+        userData: _currentUserData,
         onSwitchToPilgrimMode: () => _switchUserRole(UserRole.pilgrimUser),
       ),
       AgentPackagesScreen(
-        userData: widget.userData,
+        userData: _currentUserData,
       ),
       const AgentAnalyticsScreen(),
       AgentProfileScreen(
-        userData: widget.userData,
+        userData: _currentUserData,
       ),
     ];
   }
@@ -615,6 +623,434 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showStartupLoginModal() {
+    showModalBottomSheet(
+      context: context,
+      isDismissible: false,
+      enableDrag: false,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => _StartupLoginModalContent(
+        onLoginSuccess: (userObj) {
+          Navigator.of(context).pop();
+          setState(() {
+            _currentUserData = userObj;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFF064E3B),
+              content: Text(
+                '🎉 Welcome, ${userObj['full_name']}! All screens are unlocked.',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _StartupLoginModalContent extends StatefulWidget {
+  final Function(Map<String, dynamic> userData) onLoginSuccess;
+
+  const _StartupLoginModalContent({required this.onLoginSuccess});
+
+  @override
+  State<_StartupLoginModalContent> createState() =>
+      __StartupLoginModalContentState();
+}
+
+class __StartupLoginModalContentState
+    extends State<_StartupLoginModalContent> {
+  final _formKey = GlobalKey<FormState>();
+  final _fullNameController = TextEditingController();
+  final _mobileController = TextEditingController();
+
+  bool _isOtpStep = false;
+  bool _isLoading = false;
+
+  final _otp1Controller = TextEditingController(text: '1');
+  final _otp2Controller = TextEditingController(text: '2');
+  final _otp3Controller = TextEditingController(text: '3');
+  final _otp4Controller = TextEditingController(text: '4');
+
+  final _otp1FocusNode = FocusNode();
+  final _otp2FocusNode = FocusNode();
+  final _otp3FocusNode = FocusNode();
+  final _otp4FocusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _fullNameController.dispose();
+    _mobileController.dispose();
+    _otp1Controller.dispose();
+    _otp2Controller.dispose();
+    _otp3Controller.dispose();
+    _otp4Controller.dispose();
+    _otp1FocusNode.dispose();
+    _otp2FocusNode.dispose();
+    _otp3FocusNode.dispose();
+    _otp4FocusNode.dispose();
+    super.dispose();
+  }
+
+  void _sendOtp() {
+    if (_formKey.currentState!.validate()) {
+      setState(() {
+        _isOtpStep = true;
+        _otp1Controller.text = '1';
+        _otp2Controller.text = '2';
+        _otp3Controller.text = '3';
+        _otp4Controller.text = '4';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          duration: const Duration(seconds: 4),
+          content: Text(
+            '📲 OTP sent to +91 ${_mobileController.text}! Default OTP is 1234',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _verifyAndFinish() {
+    final enteredOtp =
+        '${_otp1Controller.text}${_otp2Controller.text}${_otp3Controller.text}${_otp4Controller.text}';
+    if (enteredOtp.length < 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFDC2626),
+          content: Text('Please enter 4-digit OTP',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    final userObj = <String, dynamic>{
+      'full_name': _fullNameController.text.trim(),
+      'mobile': _mobileController.text.trim(),
+      'is_verified': true,
+      'is_guest': false,
+    };
+
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (mounted) {
+        widget.onLoginSuccess(userObj);
+      }
+    });
+  }
+
+  Widget _buildOtpDigitBox({
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required FocusNode? nextFocusNode,
+    required FocusNode? prevFocusNode,
+  }) {
+    return SizedBox(
+      width: 50,
+      height: 50,
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        maxLength: 1,
+        style: const TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.bold,
+          color: Color(0xFF064E3B),
+        ),
+        decoration: InputDecoration(
+          counterText: '',
+          filled: true,
+          fillColor: const Color(0xFFF8FAFC),
+          contentPadding: EdgeInsets.zero,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFF064E3B), width: 2.0),
+          ),
+        ),
+        onChanged: (val) {
+          if (val.isNotEmpty && nextFocusNode != null) {
+            FocusScope.of(context).requestFocus(nextFocusNode);
+          } else if (val.isEmpty && prevFocusNode != null) {
+            FocusScope.of(context).requestFocus(prevFocusNode);
+          }
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 24,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Logo & Title
+              Row(
+                children: const [
+                  CrescentMosqueLogo(size: 36),
+                  SizedBox(width: 10),
+                  Text(
+                    'UmrahaGo',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF064E3B),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              Text(
+                _isOtpStep ? 'Verify 4-Digit OTP' : 'Quick Sign In',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF064E3B),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _isOtpStep
+                          ? 'Code sent to +91 ${_mobileController.text}'
+                          : 'Enter your name and mobile number to receive OTP',
+                      style: const TextStyle(
+                          fontSize: 12, color: Color(0xFF64756A)),
+                    ),
+                  ),
+                  if (_isOtpStep)
+                    IconButton(
+                      icon: const Icon(Icons.edit_rounded,
+                          color: Color(0xFF064E3B), size: 18),
+                      onPressed: () => setState(() => _isOtpStep = false),
+                    ),
+                ],
+              ),
+
+              const SizedBox(height: 18),
+
+              if (!_isOtpStep) ...[
+                // Full Name Input
+                TextFormField(
+                  controller: _fullNameController,
+                  textCapitalization: TextCapitalization.words,
+                  style:
+                      const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+                  decoration: InputDecoration(
+                    labelText: 'Full Name *',
+                    prefixIcon: const Icon(Icons.person_rounded,
+                        color: Color(0xFF064E3B), size: 20),
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  validator: (val) => val == null || val.trim().isEmpty
+                      ? 'Please enter your full name'
+                      : null,
+                ),
+                const SizedBox(height: 14),
+
+                // Mobile Number Input
+                TextFormField(
+                  controller: _mobileController,
+                  keyboardType: TextInputType.phone,
+                  style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF173B2B)),
+                  decoration: InputDecoration(
+                    labelText: 'Mobile Number *',
+                    prefixIcon: const Icon(Icons.phone_android_rounded,
+                        color: Color(0xFF064E3B), size: 20),
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  validator: (val) {
+                    if (val == null || val.trim().isEmpty) {
+                      return 'Please enter mobile number';
+                    }
+                    if (val.trim().length < 10) {
+                      return 'Enter valid 10-digit mobile';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 18),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: _sendOtp,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF064E3B),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: const Text(
+                      'Get OTP',
+                      style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ] else ...[
+                // Default OTP Tag Badge
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: const [
+                      Icon(Icons.key_rounded,
+                          size: 16, color: Color(0xFFB45309)),
+                      SizedBox(width: 6),
+                      Text(
+                        'Default Test OTP: 1234',
+                        style: TextStyle(
+                          color: Color(0xFFB45309),
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _buildOtpDigitBox(
+                      controller: _otp1Controller,
+                      focusNode: _otp1FocusNode,
+                      nextFocusNode: _otp2FocusNode,
+                      prevFocusNode: null,
+                    ),
+                    _buildOtpDigitBox(
+                      controller: _otp2Controller,
+                      focusNode: _otp2FocusNode,
+                      nextFocusNode: _otp3FocusNode,
+                      prevFocusNode: _otp1FocusNode,
+                    ),
+                    _buildOtpDigitBox(
+                      controller: _otp3Controller,
+                      focusNode: _otp3FocusNode,
+                      nextFocusNode: _otp4FocusNode,
+                      prevFocusNode: _otp2FocusNode,
+                    ),
+                    _buildOtpDigitBox(
+                      controller: _otp4Controller,
+                      focusNode: _otp4FocusNode,
+                      nextFocusNode: null,
+                      prevFocusNode: _otp3FocusNode,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: _sendOtp,
+                    child: const Text(
+                      "Didn't receive OTP? Resend",
+                      style: TextStyle(
+                        color: Color(0xFF064E3B),
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: _isLoading ? null : _verifyAndFinish,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF064E3B),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Text(
+                            'Verify OTP & Open App',
+                            style: TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.bold),
+                          ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

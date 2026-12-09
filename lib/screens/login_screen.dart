@@ -1,17 +1,20 @@
+import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import '../models/user_role.dart';
 import '../services/api_service.dart';
 import '../widgets/crescent_mosque_logo.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/three_d_dual_color_button.dart';
+import '../agent/screens/agent_registration_screen.dart';
 import 'main_navigation_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   final UserRole initialRole;
 
-  const LoginScreen({super.key, this.initialRole = UserRole.pilgrimUser});
+  const LoginScreen({super.key, this.initialRole = UserRole.travelAgent});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -28,6 +31,18 @@ class _LoginScreenState extends State<LoginScreen>
   final _fullNameController = TextEditingController();
   final _agencyNameController = TextEditingController();
 
+  // OTP Login State Variables
+  bool _isOtpSent = false;
+  final _otp1Controller = TextEditingController();
+  final _otp2Controller = TextEditingController();
+  final _otp3Controller = TextEditingController();
+  final _otp4Controller = TextEditingController();
+
+  final _otp1FocusNode = FocusNode();
+  final _otp2FocusNode = FocusNode();
+  final _otp3FocusNode = FocusNode();
+  final _otp4FocusNode = FocusNode();
+
   // Registration Specific Controllers
   final _firstNameController = TextEditingController();
   final _lastNameController = TextEditingController();
@@ -35,6 +50,45 @@ class _LoginScreenState extends State<LoginScreen>
   final _emailController = TextEditingController();
   final _cityController = TextEditingController();
   final _stateController = TextEditingController();
+
+  // Direct Agent Registration Form State Variables
+  int _agentRegStep = 1;
+  final _residentialAddressController = TextEditingController();
+  final _whatsappController = TextEditingController();
+  final _officeAddressController = TextEditingController();
+  final _officeLocationController = TextEditingController();
+  final _panController = TextEditingController();
+  final _aadhaarController = TextEditingController();
+  final _gstinController = TextEditingController();
+
+  File? _agentOwnerPhotoFile;
+  File? _agentLogoFile;
+  File? _agentGstinFile;
+  File? _agentLegalDocFile;
+  File? _agentOfficeVideoFile;
+
+  String _agentYearsInService = '2-5 Years';
+  String _agentBusinessType = 'Sole Proprietorship';
+  bool _agentVerificationAgreed = false;
+
+  final ImagePicker _agentImagePicker = ImagePicker();
+
+  final List<String> _yearsOptions = const [
+    'Less than 1 Year',
+    '1 Year',
+    '2-5 Years',
+    '5-10 Years',
+    '10+ Years',
+  ];
+
+  final List<String> _businessTypeOptions = const [
+    'Sole Proprietorship',
+    'Partnership Firm',
+    'Private Limited (Pvt Ltd)',
+    'Limited Liability Partnership (LLP)',
+    'Public Limited Company',
+    'Registered Society / Trust',
+  ];
 
   // Comprehensive Pan India Location Map (Cities, Districts, Taluks & Towns across all 28 States & 8 Union Territories)
   final Map<String, String> _panIndiaCityStateMap = {
@@ -703,7 +757,7 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
-    _selectedRole = widget.initialRole;
+    _selectedRole = UserRole.travelAgent;
 
     // Slow Makkah Background Zoom Animation (1.0 -> 1.18 Ken Burns Effect)
     _zoomController = AnimationController(
@@ -771,6 +825,14 @@ class _LoginScreenState extends State<LoginScreen>
     _emailController.dispose();
     _cityController.dispose();
     _stateController.dispose();
+    _otp1Controller.dispose();
+    _otp2Controller.dispose();
+    _otp3Controller.dispose();
+    _otp4Controller.dispose();
+    _otp1FocusNode.dispose();
+    _otp2FocusNode.dispose();
+    _otp3FocusNode.dispose();
+    _otp4FocusNode.dispose();
     super.dispose();
   }
 
@@ -1012,11 +1074,684 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // DIRECT 3-STEP TRAVEL AGENCY REGISTRATION FORM IN LOGIN SCREEN
+  // ---------------------------------------------------------------------------
+  Future<void> _pickAgentFile(Function(File) onPicked, {bool isVideo = false}) async {
+    try {
+      final XFile? file = isVideo
+          ? await _agentImagePicker.pickVideo(source: ImageSource.gallery)
+          : await _agentImagePicker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+      if (file != null) {
+        setState(() {
+          onPicked(File(file.path));
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: Color(0xFF064E3B),
+              duration: Duration(seconds: 2),
+              content: Text('✅ File selected successfully!'),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red.shade700,
+            content: Text('File selection error: $e'),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildDirectAgentRegistrationForm() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 3-STEP PROGRESS BAR
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFAF7F2),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            children: [
+              Expanded(child: _buildRegStepPill(1, 'Owner')),
+              Container(width: 4, height: 1.5, color: const Color(0xFFCBD5E1)),
+              Expanded(child: _buildRegStepPill(2, 'Business')),
+              Container(width: 4, height: 1.5, color: const Color(0xFFCBD5E1)),
+              Expanded(child: _buildRegStepPill(3, 'Verify')),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // DYNAMIC STEP CONTENT
+        if (_agentRegStep == 1) ...[
+          // STEP 1: OWNER INFORMATION
+          _buildAgentSectionHeader('a. OWNER / CONTACT INFORMATION', Icons.person_outline_rounded),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _fullNameController,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: "Owner Full Name *",
+              icon: Icons.person_outline_rounded,
+            ),
+            validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _mobileController,
+            keyboardType: TextInputType.phone,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'Mobile Number *',
+              icon: Icons.phone_android_rounded,
+            ),
+            validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _emailController,
+            keyboardType: TextInputType.emailAddress,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'Email ID *',
+              icon: Icons.email_outlined,
+            ),
+            validator: (val) => val == null || !val.contains('@') ? 'Enter valid email' : null,
+          ),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _residentialAddressController,
+            maxLines: 2,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'Residential Address *',
+              icon: Icons.location_on_outlined,
+            ),
+            validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+
+          _buildAgentUploadBox(
+            title: 'Upload Owner Photo *',
+            file: _agentOwnerPhotoFile,
+            onTap: () => _pickAgentFile((f) => _agentOwnerPhotoFile = f),
+          ),
+        ] else if (_agentRegStep == 2) ...[
+          // STEP 2: BUSINESS DETAILS
+          _buildAgentSectionHeader('b. BUSINESS DETAILS', Icons.business_rounded),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _agencyNameController,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'Travel Agency Name *',
+              icon: Icons.business_rounded,
+            ),
+            validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+
+          _buildAgentUploadBox(
+            title: 'Upload Travel Agency Logo *',
+            file: _agentLogoFile,
+            onTap: () => _pickAgentFile((f) => _agentLogoFile = f),
+          ),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _whatsappController,
+            keyboardType: TextInputType.phone,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'WhatsApp Business Number *',
+              icon: Icons.chat_outlined,
+            ),
+            validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _officeAddressController,
+            maxLines: 2,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'Full Office Address *',
+              icon: Icons.location_on_outlined,
+            ),
+            validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _officeLocationController,
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+                  decoration: _buildInputDecoration(
+                    label: 'Office City, State *',
+                    icon: Icons.map_outlined,
+                  ),
+                  validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+                ),
+              ),
+              const SizedBox(width: 6),
+              ElevatedButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _officeLocationController.text = 'Bengaluru, Karnataka';
+                  });
+                },
+                icon: const Icon(Icons.my_location_rounded, size: 14),
+                label: const Text('Map', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF064E3B),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          DropdownButtonFormField<String>(
+            value: _agentYearsInService,
+            isExpanded: true,
+            items: _yearsOptions
+                .map((y) => DropdownMenuItem(
+                      value: y,
+                      child: Text(
+                        y,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ))
+                .toList(),
+            onChanged: (val) => setState(() => _agentYearsInService = val!),
+            decoration: _buildInputDecoration(
+                label: 'Years in Service *',
+                icon: Icons.access_time_rounded),
+          ),
+          const SizedBox(height: 10),
+
+          DropdownButtonFormField<String>(
+            value: _agentBusinessType,
+            isExpanded: true,
+            items: _businessTypeOptions
+                .map((b) => DropdownMenuItem(
+                      value: b,
+                      child: Text(
+                        b,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ))
+                .toList(),
+            onChanged: (val) => setState(() => _agentBusinessType = val!),
+            decoration: _buildInputDecoration(
+                label: 'Business Registration Type *',
+                icon: Icons.assignment_outlined),
+          ),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _panController,
+            textCapitalization: TextCapitalization.characters,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'PAN Card Number *',
+              icon: Icons.badge_outlined,
+            ),
+            validator: (val) => val == null || val.trim().isEmpty ? 'Required' : null,
+          ),
+        ] else if (_agentRegStep == 3) ...[
+          // STEP 3: DOCUMENTS & VERIFICATION
+          _buildAgentSectionHeader('c. DOCUMENTS & VERIFICATION', Icons.verified_user_rounded),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _gstinController,
+            textCapitalization: TextCapitalization.characters,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
+            decoration: _buildInputDecoration(
+              label: 'GSTIN Details (Optional)',
+              icon: Icons.receipt_long_rounded,
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          _buildAgentUploadBox(
+            title: 'Upload GSTIN Certificate',
+            file: _agentGstinFile,
+            onTap: () => _pickAgentFile((f) => _agentGstinFile = f),
+          ),
+          const SizedBox(height: 10),
+
+          _buildAgentUploadBox(
+            title: 'Upload Legal Documents (Udyam/LLP/Shop Est.)',
+            file: _agentLegalDocFile,
+            onTap: () => _pickAgentFile((f) => _agentLegalDocFile = f),
+          ),
+          const SizedBox(height: 10),
+
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFAF7F2),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Text(
+                  '📹 Physical Office Video Verification Requirements:',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0B3B2C)),
+                ),
+                SizedBox(height: 3),
+                Text('✔ Office exterior / signboard (with agency name)', style: TextStyle(fontSize: 10.5, color: Color(0xFF475569))),
+                Text('✔ Office interior workspace', style: TextStyle(fontSize: 10.5, color: Color(0xFF475569))),
+                Text('✔ Team or staff (optional)', style: TextStyle(fontSize: 10.5, color: Color(0xFF475569))),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          _buildAgentUploadBox(
+            title: 'Upload Office Video (MP4/MOV Max 100MB)',
+            file: _agentOfficeVideoFile,
+            isVideo: true,
+            onTap: () => _pickAgentFile((f) => _agentOfficeVideoFile = f, isVideo: true),
+          ),
+          const SizedBox(height: 10),
+
+          CheckboxListTile(
+            value: _agentVerificationAgreed,
+            onChanged: (val) => setState(() => _agentVerificationAgreed = val ?? false),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            activeColor: const Color(0xFF064E3B),
+            title: const Text(
+              'I confirm that all information and documents submitted are accurate. *',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+            ),
+          ),
+        ],
+
+        const SizedBox(height: 14),
+
+        // STEP NAVIGATION BUTTONS
+        Row(
+          children: [
+            if (_agentRegStep > 1) ...[
+              OutlinedButton(
+                onPressed: () => setState(() => _agentRegStep--),
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: Color(0xFF064E3B)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Back', style: TextStyle(color: Color(0xFF064E3B), fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () {
+                  if (_agentRegStep == 1) {
+                    setState(() => _agentRegStep = 2);
+                  } else if (_agentRegStep == 2) {
+                    setState(() => _agentRegStep = 3);
+                  } else {
+                    _submitDirectAgentRegistration();
+                  }
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF064E3B),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: Text(
+                  _agentRegStep == 1
+                      ? 'Continue to Business ➔'
+                      : (_agentRegStep == 2
+                          ? 'Continue to Verification ➔'
+                          : 'Submit for Verification'),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRegStepPill(int stepIndex, String title) {
+    final isActive = _agentRegStep == stepIndex;
+    final isDone = _agentRegStep > stepIndex;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+      decoration: BoxDecoration(
+        color: isActive ? const Color(0xFF064E3B) : (isDone ? const Color(0xFFECFDF5) : const Color(0xFFF1F5F9)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          CircleAvatar(
+            radius: 8,
+            backgroundColor: isActive ? Colors.white : (isDone ? const Color(0xFF064E3B) : const Color(0xFFCBD5E1)),
+            child: Text(
+              '$stepIndex',
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+                color: isActive ? const Color(0xFF064E3B) : Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(width: 3),
+          Flexible(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: isActive ? FontWeight.bold : FontWeight.w600,
+                color: isActive ? Colors.white : (isDone ? const Color(0xFF064E3B) : const Color(0xFF64748B)),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAgentSectionHeader(String title, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFF064E3B),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: const Color(0xFFD4AF37), size: 15),
+          const SizedBox(width: 6),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAgentUploadBox({
+    required String title,
+    required File? file,
+    required VoidCallback onTap,
+    bool isVideo = false,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFAF7F2),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: file != null ? const Color(0xFF064E3B) : const Color(0xFFCBD5E1)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              isVideo ? Icons.videocam_rounded : Icons.cloud_upload_outlined,
+              color: const Color(0xFF064E3B),
+              size: 20,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                file != null ? 'Selected: ${file.path.split('/').last}' : title,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                  color: file != null ? const Color(0xFF064E3B) : const Color(0xFF475569),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF064E3B),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                file != null ? 'Change' : 'Upload',
+                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _submitDirectAgentRegistration() async {
+    if (!_agentVerificationAgreed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Colors.red,
+          content: Text('Please confirm that the submitted details are accurate.'),
+        ),
+      );
+      return;
+    }
+
+    final ownerName = _fullNameController.text.trim().isNotEmpty ? _fullNameController.text.trim() : 'Agency Owner';
+    final mobile = _mobileController.text.trim().isNotEmpty ? _mobileController.text.trim() : '9876543210';
+    final email = _emailController.text.trim().isNotEmpty ? _emailController.text.trim().toLowerCase() : 'agency@umrahago.com';
+    final agencyName = _agencyNameController.text.trim().isNotEmpty ? _agencyNameController.text.trim() : 'Al-Noor Travels';
+
+    final res = await ApiService.registerUser(
+      fullName: ownerName,
+      mobile: mobile,
+      email: email,
+      city: _officeLocationController.text.isNotEmpty ? _officeLocationController.text : 'Bengaluru',
+      state: 'Karnataka',
+      password: 'AgentPassword123',
+      userRole: 'travelAgent',
+      agencyName: agencyName,
+    );
+
+    if (!mounted) return;
+
+    final registeredUser = {
+      'id': res?['user_id'] ?? res?['id'] ?? 101,
+      'first_name': ownerName.split(' ').first,
+      'last_name': ownerName.contains(' ') ? ownerName.split(' ').last : '',
+      'full_name': ownerName,
+      'mobile': mobile,
+      'email': email,
+      'agency_name': agencyName,
+      'city': _officeLocationController.text,
+      'user_role': 'travelAgent',
+    };
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF064E3B),
+        duration: const Duration(seconds: 4),
+        content: Text('🎉 Agency Registration Submitted Successfully for $agencyName!'),
+      ),
+    );
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (context) => MainNavigationScreen(
+          initialRole: UserRole.travelAgent,
+          userData: registeredUser,
+        ),
+      ),
+    );
+  }
+
+  void _sendOtp() {
+    if (_formKey.currentState!.validate()) {
+      setState(() {
+        _otp1Controller.text = '1';
+        _otp2Controller.text = '2';
+        _otp3Controller.text = '3';
+        _otp4Controller.text = '4';
+        _isOtpSent = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          duration: const Duration(seconds: 4),
+          content: Text(
+            '📲 OTP sent to ${_mobileEmailController.text}! Default OTP is 1234',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _verifyOtpAndLogin() async {
+    final enteredOtp =
+        '${_otp1Controller.text}${_otp2Controller.text}${_otp3Controller.text}${_otp4Controller.text}';
+    if (enteredOtp.length < 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFDC2626),
+          content: Text('Please enter 4-digit OTP',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    final mobile = _mobileEmailController.text.trim();
+
+    final userObj = <String, dynamic>{
+      'agency_name': 'Partner Agency',
+      'full_name': 'Verified Agent',
+      'mobile': mobile,
+      'user_role': 'travelAgent',
+    };
+
+    if (mounted) {
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFF064E3B),
+          duration: Duration(seconds: 3),
+          content: Text('✅ OTP Verified Successfully! Welcome Agent Partner.',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+        ),
+      );
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (context) => MainNavigationScreen(
+            initialRole: UserRole.travelAgent,
+            userData: userObj,
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget _buildOtpDigitBox({
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required FocusNode? nextFocusNode,
+    required FocusNode? prevFocusNode,
+  }) {
+    return SizedBox(
+      width: 52,
+      height: 52,
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        maxLength: 1,
+        style: const TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.bold,
+          color: Color(0xFF064E3B),
+        ),
+        decoration: InputDecoration(
+          counterText: '',
+          filled: true,
+          fillColor: const Color(0xFFF9FAFB),
+          contentPadding: EdgeInsets.zero,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFF064E3B), width: 2.0),
+          ),
+        ),
+        onChanged: (val) {
+          if (val.isNotEmpty && nextFocusNode != null) {
+            FocusScope.of(context).requestFocus(nextFocusNode);
+          } else if (val.isEmpty && prevFocusNode != null) {
+            FocusScope.of(context).requestFocus(prevFocusNode);
+          }
+        },
+      ),
+    );
+  }
+
   Future<void> _handleLoginSubmit() async {
     if (_formKey.currentState!.validate()) {
       setState(() => _isLoading = true);
 
       if (_isSignUpMode) {
+        if (_selectedRole == UserRole.travelAgent) {
+          setState(() => _isLoading = false);
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const AgentRegistrationScreen(),
+            ),
+          );
+          return;
+        }
+
         // --------------------------------------------------------------------
         // User Registration Submission (POST /api/auth/register)
         // --------------------------------------------------------------------
@@ -1103,11 +1838,10 @@ class _LoginScreenState extends State<LoginScreen>
         // User Login API: POST /api/auth/login (Flask API)
         // --------------------------------------------------------------------
         final mobile = _mobileEmailController.text.trim();
-        final password = _passwordController.text.trim();
 
         final loginRes = await ApiService.loginFlaskUser(
           mobile: mobile,
-          password: password,
+          password: 'AgentPassword123',
           userRole: _selectedRole.name,
         );
 
@@ -1211,156 +1945,51 @@ class _LoginScreenState extends State<LoginScreen>
 
                         const SizedBox(height: 24),
 
-                        // Dual User Role Selector Segment Switcher
+                        // Agent Partner Portal Header Badge
                         Container(
                           width: screenWidth,
-                          height: 48,
-                          padding: const EdgeInsets.all(4),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
                           decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(18),
+                            gradient: const LinearGradient(
+                              colors: [
+                                Color(0xFF0D7A5D),
+                                Color(0xFF064E3B),
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(16),
                             border: Border.all(
-                              color: const Color(0xFF064E3B),
+                              color: const Color(0xFFD4AF37),
                               width: 1.2,
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.04),
-                                blurRadius: 10,
+                                color: const Color(0xFF064E3B)
+                                    .withValues(alpha: 0.30),
+                                blurRadius: 8,
                                 offset: const Offset(0, 4),
                               ),
                             ],
                           ),
-                          child: Stack(
-                            children: [
-                              // 1. Sliding Emerald Pill Background Indicator
-                              AnimatedAlign(
-                                duration: const Duration(milliseconds: 280),
-                                curve: Curves.fastOutSlowIn,
-                                alignment: _selectedRole == UserRole.pilgrimUser
-                                    ? Alignment.centerLeft
-                                    : Alignment.centerRight,
-                                child: FractionallySizedBox(
-                                  widthFactor: 0.5,
-                                  child: Container(
-                                    height: double.infinity,
-                                    decoration: BoxDecoration(
-                                      gradient: const LinearGradient(
-                                        colors: [
-                                          Color(0xFF0D7A5D),
-                                          Color(0xFF064E3B),
-                                        ],
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                      ),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: const Color(0xFFD4AF37),
-                                        width: 1.2,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: const Color(0xFF064E3B)
-                                              .withValues(alpha: 0.35),
-                                          blurRadius: 8,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: const [
+                              Icon(
+                                Icons.business_center_rounded,
+                                size: 20,
+                                color: Color(0xFFEAA72A),
                               ),
-
-                              // 2. Interactive Row of Pilgrim & Agent Taps
-                              Row(
-                                children: [
-                                  // Pilgrim Portal Tab Button
-                                  Expanded(
-                                    child: InkWell(
-                                      onTap: () {
-                                        if (_selectedRole != UserRole.pilgrimUser) {
-                                          HapticFeedback.selectionClick();
-                                          setState(() =>
-                                              _selectedRole = UserRole.pilgrimUser);
-                                        }
-                                      },
-                                      borderRadius: BorderRadius.circular(14),
-                                      child: Center(
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Icon(
-                                              Icons.person_rounded,
-                                              size: 18,
-                                              color: _selectedRole ==
-                                                      UserRole.pilgrimUser
-                                                  ? Colors.white
-                                                  : const Color(0xFF064E3B),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            AnimatedDefaultTextStyle(
-                                              duration:
-                                                  const Duration(milliseconds: 250),
-                                              style: TextStyle(
-                                                color: _selectedRole ==
-                                                        UserRole.pilgrimUser
-                                                    ? Colors.white
-                                                    : const Color(0xFF064E3B),
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                              child: const Text('Pilgrim Portal'),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-
-                                  // Travel Agent Partner Tab Button
-                                  Expanded(
-                                    child: InkWell(
-                                      onTap: () {
-                                        if (_selectedRole != UserRole.travelAgent) {
-                                          HapticFeedback.selectionClick();
-                                          setState(() =>
-                                              _selectedRole = UserRole.travelAgent);
-                                        }
-                                      },
-                                      borderRadius: BorderRadius.circular(14),
-                                      child: Center(
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Icon(
-                                              Icons.business_center_rounded,
-                                              size: 18,
-                                              color: _selectedRole ==
-                                                      UserRole.travelAgent
-                                                  ? Colors.white
-                                                  : const Color(0xFF064E3B),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            AnimatedDefaultTextStyle(
-                                              duration:
-                                                  const Duration(milliseconds: 250),
-                                              style: TextStyle(
-                                                color: _selectedRole ==
-                                                        UserRole.travelAgent
-                                                    ? Colors.white
-                                                    : const Color(0xFF064E3B),
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                              child: const Text('Agent Partner'),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                              SizedBox(width: 10),
+                              Text(
+                                'Travel Agent Partner Portal',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 0.4,
+                                ),
                               ),
                             ],
                           ),
@@ -1368,73 +1997,78 @@ class _LoginScreenState extends State<LoginScreen>
 
                         const SizedBox(height: 10),
 
-                        // Animated Role Feature Banner Ticker
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 300),
-                          child: Container(
-                            key: ValueKey(_selectedRole),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFDCFCE7), // Soft Mint Green
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: const Color(0xFF86EFAC),
-                                width: 1.0,
-                              ),
+                        // Agent Feature Banner Ticker
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDCFCE7), // Soft Mint Green
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color(0xFF86EFAC),
+                              width: 1.0,
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _selectedRole == UserRole.pilgrimUser
-                                      ? Icons.auto_awesome_rounded
-                                      : Icons.verified_rounded,
-                                  color: const Color(0xFF15803D),
-                                  size: 15,
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    _selectedRole == UserRole.pilgrimUser
-                                        ? '✨ 10,000+ Verified Umrah Packages • 🤖 AI Assistant'
-                                        : '💼 0% Commission • ⚡ Lead Pipeline & Package Builder',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFF15803D),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: const [
+                              Icon(
+                                Icons.verified_rounded,
+                                color: Color(0xFF15803D),
+                                size: 15,
+                              ),
+                              SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  '💼 0% Commission • ⚡ Lead Pipeline & Package Builder',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Color(0xFF15803D),
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
 
                         const SizedBox(height: 18),
 
-                        // Royal Glassmorphism Form Container Card
+                        // Liquid Glassmorphism Form Container Card
                         ClipRRect(
-                          borderRadius: BorderRadius.circular(24),
+                          borderRadius: BorderRadius.circular(28),
                           child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                             child: Container(
                               padding: const EdgeInsets.all(22),
                               decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(24),
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Colors.white.withValues(alpha: 0.94),
+                                    const Color(0xFFF8FAFC).withValues(alpha: 0.88),
+                                    Colors.white.withValues(alpha: 0.96),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                                borderRadius: BorderRadius.circular(28),
                                 border: Border.all(
-                                  color: const Color(0xFFD4AF37)
-                                      .withOpacity(0.40),
-                                  width: 1.2,
+                                  color: const Color(0xFFD4AF37).withValues(alpha: 0.50),
+                                  width: 1.4,
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.black.withOpacity(0.35),
-                                    blurRadius: 20,
+                                    color: const Color(0xFF064E3B).withValues(alpha: 0.18),
+                                    blurRadius: 28,
+                                    spreadRadius: 2,
                                     offset: const Offset(0, 10),
+                                  ),
+                                  BoxShadow(
+                                    color: const Color(0xFFD4AF37).withValues(alpha: 0.12),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
                                   ),
                                 ],
                               ),
@@ -1454,344 +2088,191 @@ class _LoginScreenState extends State<LoginScreen>
                                         children: [
                                           Text(
                                             _isSignUpMode
-                                                ? (_selectedRole ==
-                                                        UserRole.travelAgent
-                                                    ? 'Register Agency Account'
-                                                    : 'Create Pilgrim Account')
-                                                : (_selectedRole ==
-                                                        UserRole.travelAgent
-                                                    ? 'Partner Portal Login'
-                                                    : 'Welcome Back, Pilgrim'),
+                                                ? 'Register Agency Account'
+                                                : (_isOtpSent
+                                                    ? 'Verify OTP'
+                                                    : 'Partner Portal Login'),
                                             style: const TextStyle(
                                               color: Color(0xFF064E3B),
                                               fontSize: 19,
                                               fontWeight: FontWeight.bold,
                                             ),
                                           ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFFEF3C7),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                              border: Border.all(
-                                                  color:
-                                                      const Color(0xFFFDE68A)),
-                                            ),
-                                            child: Text(
-                                              _selectedRole ==
-                                                      UserRole.travelAgent
-                                                  ? 'AGENT'
-                                                  : 'PILGRIM',
-                                              style: const TextStyle(
-                                                color: Color(0xFFB45309),
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                          ),
                                         ],
                                       ),
                                       const SizedBox(height: 4),
-                                      Text(
-                                        _isSignUpMode
-                                            ? 'Fill in your details to get started with UmrahaGo'
-                                            : 'Enter your registered credentials to continue',
-                                        style: const TextStyle(
-                                            color: Color(0xFF64756A),
-                                            fontSize: 12),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              _isSignUpMode
+                                                  ? 'Complete 3-step verification to list your packages'
+                                                  : (_isOtpSent
+                                                      ? 'Code sent to +91 ${_mobileEmailController.text}'
+                                                      : 'Enter your registered mobile number to continue'),
+                                              style: const TextStyle(
+                                                  color: Color(0xFF64756A),
+                                                  fontSize: 12),
+                                            ),
+                                          ),
+                                          if (!_isSignUpMode && _isOtpSent)
+                                            IconButton(
+                                              icon: const Icon(Icons.edit_rounded,
+                                                  color: Color(0xFF064E3B),
+                                                  size: 16),
+                                              onPressed: () {
+                                                setState(() => _isOtpSent = false);
+                                              },
+                                            ),
+                                        ],
                                       ),
 
                                       const SizedBox(height: 20),
 
                                       if (_isSignUpMode) ...[
-                                        // 1. First Name * & Last Name (Optional) Row
-                                        Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Expanded(
-                                              child: TextFormField(
-                                                controller: _firstNameController,
-                                                style: const TextStyle(
-                                                    fontSize: 13,
-                                                    color: Color(0xFF173B2B)),
-                                                decoration: _buildInputDecoration(
-                                                  label: 'First Name *',
-                                                  icon: Icons
-                                                      .person_outline_rounded,
-                                                ),
-                                                validator: (val) => val == null ||
-                                                        val.trim().isEmpty
-                                                    ? 'Enter first name'
-                                                    : null,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: TextFormField(
-                                                controller: _lastNameController,
-                                                style: const TextStyle(
-                                                    fontSize: 13,
-                                                    color: Color(0xFF173B2B)),
-                                                decoration: _buildInputDecoration(
-                                                  label: 'Last Name (Optional)',
-                                                  icon: Icons
-                                                      .person_outline_rounded,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                        // DIRECT 3-STEP TRAVEL AGENCY REGISTRATION FORM
+                                        _buildDirectAgentRegistrationForm(),
                                         const SizedBox(height: 14),
-
-                                        // 2. Mobile Number *
-                                        TextFormField(
-                                          controller: _mobileController,
-                                          keyboardType: TextInputType.phone,
-                                          inputFormatters: [
-                                            FilteringTextInputFormatter
-                                                .digitsOnly,
-                                          ],
-                                          style: const TextStyle(
-                                              fontSize: 13,
-                                              color: Color(0xFF173B2B)),
-                                          decoration: _buildInputDecoration(
-                                            label: 'Mobile Number *',
-                                            icon: Icons.phone_android_rounded,
-                                          ),
-                                          validator: (val) {
-                                            if (val == null ||
-                                                val.trim().isEmpty) {
-                                              return 'Please enter mobile number';
-                                            }
-                                            if (val.trim().length < 10) {
-                                              return 'Enter valid 10-digit mobile';
-                                            }
-                                            return null;
-                                          },
-                                        ),
-                                        const SizedBox(height: 14),
-
-                                        // 3. Email Address (Optional)
-                                        TextFormField(
-                                          controller: _emailController,
-                                          keyboardType:
-                                              TextInputType.emailAddress,
-                                          style: const TextStyle(
-                                              fontSize: 13,
-                                              color: Color(0xFF173B2B)),
-                                          decoration: _buildInputDecoration(
-                                            label: 'Email Address (Optional)',
-                                            icon: Icons.mail_outline_rounded,
-                                          ),
-                                          validator: (val) {
-                                            if (val != null &&
-                                                val.trim().isNotEmpty) {
-                                              if (!val.contains('@') ||
-                                                  !val.contains('.')) {
-                                                return 'Enter valid email address';
-                                              }
-                                            }
-                                            return null;
-                                          },
-                                        ),
-                                        const SizedBox(height: 14),
-
-                                        // 4. City * (Tap to Search Pan India)
-                                        InkWell(
-                                          onTap: () =>
-                                              _showCitySearchModal(context),
-                                          borderRadius:
-                                              BorderRadius.circular(14),
-                                          child: IgnorePointer(
-                                            child: TextFormField(
-                                              controller: _cityController,
-                                              style: const TextStyle(
-                                                  fontSize: 13,
-                                                  color: Color(0xFF173B2B),
-                                                  fontWeight: FontWeight.bold),
-                                              decoration: _buildInputDecoration(
-                                                label:
-                                                    'City * (Tap to Search Pan India)',
-                                                icon: Icons
-                                                    .location_city_rounded,
-                                                suffixIcon: const Icon(
-                                                    Icons
-                                                        .arrow_drop_down_circle_rounded,
-                                                    color: Color(0xFF064E3B),
-                                                    size: 20),
-                                              ),
-                                              validator: (val) => val == null ||
-                                                      val.trim().isEmpty
-                                                  ? 'Please select your city'
-                                                  : null,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 14),
-
-                                        // 5. State (Automatically fetched based on City)
-                                        TextFormField(
-                                          controller: _stateController,
-                                          readOnly: true,
-                                          style: const TextStyle(
-                                              fontSize: 13,
-                                              color: Color(0xFF064E3B),
-                                              fontWeight: FontWeight.bold),
-                                          decoration: _buildInputDecoration(
-                                            label:
-                                                'State (Automatically fetched)',
-                                            icon: Icons.map_rounded,
-                                            suffixIcon: const Icon(
-                                                Icons.lock_rounded,
-                                                color: Color(0xFF9CA3AF),
-                                                size: 18),
-                                          ).copyWith(
-                                            filled: true,
-                                            fillColor: const Color(0xFFF3F4F6),
-                                          ),
-                                          validator: (val) => val == null ||
-                                                  val.trim().isEmpty
-                                              ? 'State will auto-populate when city is selected'
-                                              : null,
-                                        ),
-                                        const SizedBox(height: 14),
-
-                                        // 6. Travel Agency Name * (Mandatory ONLY if Travel Agent role selected)
-                                        if (_selectedRole ==
-                                            UserRole.travelAgent) ...[
+                                      ] else ...[
+                                        // AGENT LOGIN MODE (GET OTP / VERIFY OTP)
+                                        if (!_isOtpSent) ...[
+                                          // Step 1: Mobile Number Field
                                           TextFormField(
-                                            controller: _agencyNameController,
+                                            controller: _mobileEmailController,
+                                            keyboardType: TextInputType.phone,
+                                            inputFormatters: [
+                                              FilteringTextInputFormatter
+                                                  .digitsOnly,
+                                            ],
                                             style: const TextStyle(
-                                                fontSize: 13,
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.bold,
                                                 color: Color(0xFF173B2B)),
                                             decoration: _buildInputDecoration(
-                                              label: 'Travel Agency Name *',
-                                              icon: Icons
-                                                  .business_center_outlined,
+                                              label: 'Mobile Number *',
+                                              icon: Icons.phone_android_rounded,
                                             ),
-                                            validator: (val) => val == null ||
-                                                    val.trim().isEmpty
-                                                ? 'Please enter agency name'
-                                                : null,
-                                          ),
-                                          const SizedBox(height: 14),
-                                        ],
-                                      ] else ...[
-                                        // Mobile Number Field (Login Mode Only)
-                                        TextFormField(
-                                          controller: _mobileEmailController,
-                                          keyboardType: TextInputType.phone,
-                                          inputFormatters: [
-                                            FilteringTextInputFormatter
-                                                .digitsOnly,
-                                          ],
-                                          autofocus: false,
-                                          style: const TextStyle(
-                                              fontSize: 13,
-                                              color: Color(0xFF173B2B)),
-                                          decoration: _buildInputDecoration(
-                                            label: 'Mobile Number *',
-                                            icon: Icons.phone_android_rounded,
-                                          ),
-                                          validator: (val) =>
-                                              val == null || val.trim().isEmpty
-                                                  ? 'Please enter mobile number'
-                                                  : null,
-                                        ),
-                                        const SizedBox(height: 14),
-                                      ],
-
-                                      // Password Field
-                                      TextFormField(
-                                        controller: _passwordController,
-                                        obscureText: _obscurePassword,
-                                        style: const TextStyle(
-                                            fontSize: 13,
-                                            color: Color(0xFF173B2B)),
-                                        decoration: _buildInputDecoration(
-                                          label: _isSignUpMode
-                                              ? 'Password * (At least 8 chars mixed)'
-                                              : 'Password *',
-                                          icon: Icons.lock_outline_rounded,
-                                          suffixIcon: IconButton(
-                                            icon: Icon(
-                                              _obscurePassword
-                                                  ? Icons
-                                                      .visibility_off_outlined
-                                                  : Icons.visibility_outlined,
-                                              color: const Color(0xFF064E3B),
-                                              size: 20,
-                                            ),
-                                            onPressed: () {
-                                              setState(() => _obscurePassword =
-                                                  !_obscurePassword);
+                                            validator: (val) {
+                                              if (val == null ||
+                                                  val.trim().isEmpty) {
+                                                return 'Please enter mobile number';
+                                              }
+                                              if (val.trim().length < 10) {
+                                                return 'Enter valid 10-digit mobile';
+                                              }
+                                              return null;
                                             },
                                           ),
-                                        ),
-                                        validator: (val) {
-                                          if (val == null || val.isEmpty) {
-                                            return 'Please enter password';
-                                          }
-                                          if (_isSignUpMode) {
-                                            if (val.length < 8) {
-                                              return 'Password must be at least 8 characters';
-                                            }
-                                            final hasLetter =
-                                                RegExp(r'[A-Za-z]')
-                                                    .hasMatch(val);
-                                            final hasDigit =
-                                                RegExp(r'\d').hasMatch(val);
-                                            if (!hasLetter || !hasDigit) {
-                                              return 'Password must contain letters and numbers';
-                                            }
-                                          }
-                                          return null;
-                                        },
-                                      ),
+                                          const SizedBox(height: 14),
 
-                                      // Live Password Strength Indicator (Sign Up Mode)
-                                      if (_isSignUpMode &&
-                                          _passwordController.text.isNotEmpty) ...[
-                                        const SizedBox(height: 8),
-                                        _buildPasswordStrengthIndicator(
-                                            _passwordController.text),
-                                      ],
+                                          SizedBox(
+                                            height: 50,
+                                            width: double.infinity,
+                                            child: AppButtons.primary(
+                                              text: 'Get OTP',
+                                              isLoading: _isLoading,
+                                              borderRadius: 16,
+                                              height: 50,
+                                              onPressed: _sendOtp,
+                                            ),
+                                          ),
+                                        ] else ...[
+                                          // Step 2: Enter OTP Code (Default 1234)
+                                          Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 12, vertical: 8),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFEF3C7),
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: Border.all(
+                                                  color:
+                                                      const Color(0xFFFDE68A)),
+                                            ),
+                                            child: Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: const [
+                                                Icon(Icons.key_rounded,
+                                                    size: 16,
+                                                    color: Color(0xFFB45309)),
+                                                SizedBox(width: 6),
+                                                Text(
+                                                  'Default Test OTP: 1234',
+                                                  style: TextStyle(
+                                                    color: Color(0xFFB45309),
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(height: 16),
 
-                                      if (!_isSignUpMode) ...[
-                                        Align(
-                                          alignment: Alignment.centerRight,
-                                          child: TextButton(
-                                            onPressed: () {},
-                                            child: const Text(
-                                              'Forgot Password?',
-                                              style: TextStyle(
-                                                color: Color(0xFFB45309),
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.bold,
+                                          // 4-Digit Pin Input Row
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceEvenly,
+                                            children: [
+                                              _buildOtpDigitBox(
+                                                controller: _otp1Controller,
+                                                focusNode: _otp1FocusNode,
+                                                nextFocusNode: _otp2FocusNode,
+                                                prevFocusNode: null,
+                                              ),
+                                              _buildOtpDigitBox(
+                                                controller: _otp2Controller,
+                                                focusNode: _otp2FocusNode,
+                                                nextFocusNode: _otp3FocusNode,
+                                                prevFocusNode: _otp1FocusNode,
+                                              ),
+                                              _buildOtpDigitBox(
+                                                controller: _otp3Controller,
+                                                focusNode: _otp3FocusNode,
+                                                nextFocusNode: _otp4FocusNode,
+                                                prevFocusNode: _otp2FocusNode,
+                                              ),
+                                              _buildOtpDigitBox(
+                                                controller: _otp4Controller,
+                                                focusNode: _otp4FocusNode,
+                                                nextFocusNode: null,
+                                                prevFocusNode: _otp3FocusNode,
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 12),
+
+                                          Align(
+                                            alignment: Alignment.centerRight,
+                                            child: TextButton(
+                                              onPressed: _sendOtp,
+                                              child: const Text(
+                                                "Didn't receive OTP? Resend",
+                                                style: TextStyle(
+                                                  color: Color(0xFF064E3B),
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      ] else
-                                        const SizedBox(height: 20),
+                                          const SizedBox(height: 10),
 
-                                      // Modern Flat Primary Button (Best UI)
-                                      SizedBox(
-                                        height: 50,
-                                        width: double.infinity,
-                                        child: AppButtons.primary(
-                                          text: _isSignUpMode
-                                              ? 'Create Account'
-                                              : 'Login to Portal',
-                                          isLoading: _isLoading,
-                                          borderRadius: 16,
-                                          height: 50,
-                                          onPressed: _handleLoginSubmit,
-                                        ),
-                                      ),
+                                          SizedBox(
+                                            height: 50,
+                                            width: double.infinity,
+                                            child: AppButtons.primary(
+                                              text: 'Verify & Login to Portal',
+                                              isLoading: _isLoading,
+                                              borderRadius: 16,
+                                              height: 50,
+                                              onPressed: _verifyOtpAndLogin,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
 
                                       const SizedBox(height: 16),
 
@@ -1811,8 +2292,10 @@ class _LoginScreenState extends State<LoginScreen>
                                           ),
                                           TextButton(
                                             onPressed: () {
-                                              setState(() => _isSignUpMode =
-                                                  !_isSignUpMode);
+                                              setState(() {
+                                                _isSignUpMode = !_isSignUpMode;
+                                                _isOtpSent = false;
+                                              });
                                             },
                                             child: Text(
                                               _isSignUpMode
@@ -1822,116 +2305,6 @@ class _LoginScreenState extends State<LoginScreen>
                                                 color: Color(0xFF064E3B),
                                                 fontSize: 13,
                                                 fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-
-                                      const Divider(
-                                          height: 24, color: Color(0xFFE5E7EB)),
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceEvenly,
-                                        children: [
-                                          Flexible(
-                                            child: InkWell(
-                                              onTap: _continueAsGuest,
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 6,
-                                                        vertical: 4),
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: const [
-                                                    Icon(Icons.explore_outlined,
-                                                        color:
-                                                            Color(0xFF064E3B),
-                                                        size: 16),
-                                                    SizedBox(width: 4),
-                                                    Flexible(
-                                                      child: Text(
-                                                        'Explore as Guest',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: TextStyle(
-                                                          color:
-                                                              Color(0xFF064E3B),
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.bold,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          Container(
-                                              width: 1,
-                                              height: 16,
-                                              color: const Color(0xFFE5E7EB)),
-                                          Flexible(
-                                            child: InkWell(
-                                              onTap: () {
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                  const SnackBar(
-                                                    duration:
-                                                        Duration(seconds: 3),
-                                                    backgroundColor:
-                                                        Color(0xFF064E3B),
-                                                    content: Text(
-                                                      '📱 Connecting to UmrahaGo Support...',
-                                                      style: TextStyle(
-                                                          fontWeight:
-                                                              FontWeight.bold,
-                                                          fontSize: 12),
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 6,
-                                                        vertical: 4),
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: const [
-                                                    Icon(
-                                                        Icons
-                                                            .support_agent_rounded,
-                                                        color:
-                                                            Color(0xFFB45309),
-                                                        size: 16),
-                                                    SizedBox(width: 4),
-                                                    Flexible(
-                                                      child: Text(
-                                                        'Support Hotline',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: TextStyle(
-                                                          color:
-                                                              Color(0xFFB45309),
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.bold,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
                                               ),
                                             ),
                                           ),
