@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../models/user_role.dart';
 import '../../screens/faq_screen.dart';
-import '../../screens/login_screen.dart';
+import '../../screens/main_navigation_screen.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
@@ -29,90 +31,141 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  String _userName = 'Mohammed Farooq';
-  String _userMobile = '+91 98765 43210';
-  String _userEmail = 'farooq@gmail.com';
-  String _userCity = 'Mumbai, Maharashtra';
-  String _profileImageUrl =
-      'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=400';
+  Map<String, dynamic>? _localAccountOverride;
+  bool _loggedOutLocally = false;
+
+  String _userName = 'Pilgrim';
+  String _userMobile = '';
+  String _userEmail = '';
+  String _userCity = '';
+  String _userState = '';
+  String? _profilePicRelPath; // NULL -> renders Smart Initials Badge!
   File? _profileImageFile;
+  bool _isSavingProfile = false;
 
   @override
   void initState() {
     super.initState();
-    _loadProfileData();
+    _syncFromPropsOrBackend();
   }
 
   @override
   void didUpdateWidget(covariant ProfileScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.userData != oldWidget.userData) {
-      _loadProfileData();
+      _loggedOutLocally = false;
+      _localAccountOverride = null;
+      _syncFromPropsOrBackend();
     }
   }
 
-  void _loadProfileData() {
-    if (widget.userData != null) {
+  bool get _isGuest {
+    if (_loggedOutLocally) return true;
+    final activeMap = _localAccountOverride ?? widget.userData;
+    return activeMap == null || activeMap['is_guest'] == true;
+  }
+
+  Future<void> _syncFromPropsOrBackend() async {
+    final source = _localAccountOverride ?? widget.userData;
+    if (source != null && source['is_guest'] != true) {
+      _applyUserMap(source);
+    } else if (await ApiService.isLoggedIn(role: 'pilgrim')) {
+      final remote = await ApiService.fetchUserProfile();
+      if (remote != null && mounted) {
+        setState(() {
+          _loggedOutLocally = false;
+          _localAccountOverride = {...remote, 'is_guest': false};
+        });
+        _applyUserMap(remote);
+      }
+    }
+  }
+
+  void _applyUserMap(Map<String, dynamic> map) {
+    final firstName = (map['first_name'] ?? '').toString();
+    final lastName = (map['last_name'] ?? '').toString();
+    final combined = '$firstName $lastName'.trim();
+    final fullName = (map['full_name'] ?? '').toString().trim();
+
+    final rawPic = (map['profile_pic_url'] ?? '').toString().trim();
+
+    setState(() {
+      _userName = fullName.isNotEmpty
+          ? fullName
+          : (combined.isNotEmpty ? combined : 'Pilgrim');
+      _userMobile =
+          (map['mobile'] ?? map['mobile_or_email'] ?? '').toString().trim();
+      _userEmail = (map['email'] ?? '').toString().trim();
+      _userCity =
+          (map['city'] ?? map['departure_city'] ?? '').toString().trim();
+      _userState = (map['state'] ?? '').toString().trim();
+      _profilePicRelPath = rawPic.isNotEmpty ? rawPic : null;
+    });
+  }
+
+  String get _formattedLocation {
+    if (_userCity.isNotEmpty && _userState.isNotEmpty) {
+      return '$_userCity, $_userState';
+    }
+    if (_userCity.isNotEmpty) return _userCity;
+    if (_userState.isNotEmpty) return _userState;
+    return 'India';
+  }
+
+  Future<void> _launchExternalUrl(String url) async {
+    final uri = Uri.parse(url);
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.primary,
+            content: Text('Opening $url...'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleGuestSignIn(BuildContext context) async {
+    final userObj = await MainNavigationScreen.showQuickOtpDialog(
+      context,
+      isAgentLogin: false,
+    );
+    if (!mounted) return;
+    if (userObj != null) {
       setState(() {
-        final firstName = (widget.userData?['first_name'] ?? '').toString();
-        final lastName = (widget.userData?['last_name'] ?? '').toString();
-        final combinedName = '$firstName $lastName'.trim();
-
-        if (combinedName.isNotEmpty) {
-          _userName = combinedName;
-        } else if (widget.userData?['full_name'] != null &&
-            widget.userData!['full_name'].toString().isNotEmpty) {
-          _userName = widget.userData!['full_name'].toString();
-        }
-
-        final mobileVal = (widget.userData?['mobile'] ??
-                widget.userData?['mobile_or_email'] ??
-                '')
-            .toString();
-        if (mobileVal.isNotEmpty) {
-          _userMobile = mobileVal;
-        }
-
-        final emailVal = (widget.userData?['email'] ?? '').toString();
-        if (emailVal.isNotEmpty) {
-          _userEmail = emailVal;
-        }
-
-        final cityVal = (widget.userData?['city'] ??
-                widget.userData?['departure_city'] ??
-                '')
-            .toString();
-        final stateVal = (widget.userData?['state'] ?? '').toString();
-
-        if (cityVal.isNotEmpty && stateVal.isNotEmpty) {
-          _userCity = '$cityVal, $stateVal';
-        } else if (cityVal.isNotEmpty) {
-          _userCity = cityVal;
-        } else if (stateVal.isNotEmpty) {
-          _userCity = stateVal;
-        }
+        _loggedOutLocally = false;
+        _localAccountOverride = {...userObj, 'is_guest': false};
       });
+      _applyUserMap(userObj);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          content: Text(
+            'Welcome, ${userObj['full_name'] ?? 'Pilgrim'}! Profile & wishlist synced.',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isGuest =
-        widget.userData?['is_guest'] == true || widget.userData == null;
+    final isGuest = _isGuest;
 
     return Container(
       color: AppColors.background,
       child: Column(
         children: [
-          // Same Standard Top App Bar as Home, Packages, Bookings & Wishlist
           UmrahAppBar(
-            currentLocation: 'Bengaluru, India',
+            currentLocation: _userCity.isNotEmpty
+                ? '$_userCity, India'
+                : 'Bengaluru, India',
             onLocationTap: () {},
             onNotificationTap: () {},
-            notificationCount: 3,
+            notificationCount: isGuest ? 0 : 2,
           ),
-
-          // Rounded Container Body
           Expanded(
             child: Container(
               width: double.infinity,
@@ -123,72 +176,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: SingleChildScrollView(
                 physics: const BouncingScrollPhysics(),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
                 child: Column(
                   children: [
                     if (isGuest) ...[
                       _buildGuestProfileView(context),
                       const SizedBox(height: 16),
                     ] else ...[
-                      // User Profile Card (Acoustic Light Green Elegant)
                       _buildUserProfileCard(context),
                       const SizedBox(height: 16),
-
-                      // Account Settings List Card
-                      _buildAccountSettingsCard(context),
-                      const SizedBox(height: 16),
                     ],
 
-                    // Help & Support List Card
                     _buildHelpSupportCard(context),
-
                     const SizedBox(height: 16),
 
-                    // 24/7 Support Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 46,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              backgroundColor: AppColors.primary,
-                              content: Text(
-                                  'Connecting to UmrahaGo 24/7 Support...'),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.headset_mic_rounded,
-                            color: Colors.white, size: 18),
-                        label: const Text('24/7 Support'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          elevation: 0,
-                          textStyle: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
+                    _buildSocialMediaCard(context),
+                    const SizedBox(height: 16),
+
+                    // Travel Agent Partner Portal Section (Directly above Logout)
+                    _buildAgentPortalCard(context),
+                    const SizedBox(height: 16),
 
                     if (!isGuest) ...[
-                      const SizedBox(height: 16),
-
-                      // Modern Minimalist Short & Sweet Log Out Button
                       _buildLogoutButton(context),
+                      const SizedBox(height: 16),
                     ],
 
-                    const SizedBox(height: 18),
-
-                    // App Version & Embedded Aimslify Link Footer
-                    _buildAppVersionFooter(),
-
-                    const SizedBox(height: 80), // Space for floating nav bar
+                    _buildAppVersionFooter(context),
+                    const SizedBox(height: 80),
                   ],
                 ),
               ),
@@ -243,7 +258,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Log in or register your account to view your bookings, download Umrah visas, manage payment receipts, and save favorite packages.',
+            'Sign in with your mobile number (zero passwords!) to track your enquiries & bookings and sync your saved wishlist across devices.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,
@@ -253,14 +268,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(height: 20),
           ThreeDDualColorButton(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => const LoginScreen(),
-                ),
-              );
-            },
-            text: 'Log In / Register Account',
+            onPressed: () => _handleGuestSignIn(context),
+            text: 'Quick Sign In via OTP',
             icon: Icons.login_rounded,
           ),
         ],
@@ -268,395 +277,564 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // User Profile Summary Card (Acoustic Light Green Elegant)
+  /// Renders Custom Photo OR Emerald-and-Gold Smart Initials Badge (`IS`) when `profile_pic_url == null`
+  Widget _buildAvatarContent() {
+    if (_profileImageFile != null) {
+      return Image.file(
+        _profileImageFile!,
+        fit: BoxFit.cover,
+        width: 76,
+        height: 76,
+      );
+    }
+
+    if (_profilePicRelPath != null && _profilePicRelPath!.isNotEmpty) {
+      final fullUrl = ApiService.getImageUrl(_profilePicRelPath);
+      return CachedNetworkImage(
+        imageUrl: fullUrl,
+        fit: BoxFit.cover,
+        width: 76,
+        height: 76,
+        placeholder: (context, url) => _buildSmartInitialsCircle(),
+        errorWidget: (context, url, error) => _buildSmartInitialsCircle(),
+      );
+    }
+
+    return _buildSmartInitialsCircle();
+  }
+
+  Widget _buildSmartInitialsCircle() {
+    final initials = ApiService.computeSmartInitials(_userName);
+    return Container(
+      width: 76,
+      height: 76,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF0D7A5D), Color(0xFF064E3B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initials,
+        style: const TextStyle(
+          color: Color(0xFFFDE68A),
+          fontSize: 26,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 1.0,
+        ),
+      ),
+    );
+  }
+
   Widget _buildUserProfileCard(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
       decoration: BoxDecoration(
-        color: const Color(0xFFE3F5EC), // Acoustic Light Green Soft Mint
-        borderRadius: BorderRadius.circular(20),
+        color: const Color(0xFFE3F5EC),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
           color: AppColors.borderLight,
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withOpacity(0.06),
-            blurRadius: 12,
+            color: AppColors.primary.withValues(alpha: 0.06),
+            blurRadius: 14,
             offset: const Offset(0, 4),
           ),
         ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Row(
-            children: [
-              // Avatar Circle
-              InkWell(
-                onTap: () => _showProfilePhotoOptions(context),
-                borderRadius: BorderRadius.circular(38),
-                child: Stack(
-                  children: [
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.royalGold,
-                          width: 2,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.royalGold.withOpacity(0.25),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(34),
-                        child: _profileImageFile != null
-                            ? Image.file(
-                                _profileImageFile!,
-                                fit: BoxFit.cover,
-                                width: 68,
-                                height: 68,
-                              )
-                            : Image.network(
-                                _profileImageUrl,
-                                fit: BoxFit.cover,
-                                width: 68,
-                                height: 68,
-                                errorBuilder: (context, error, stackTrace) =>
-                                    Container(
-                                  color: const Color(0xFF1E293B),
-                                  child: const Icon(
-                                    Icons.person,
-                                    color: Colors.white,
-                                    size: 34,
-                                  ),
-                                ),
-                              ),
-                      ),
-                    ),
-                    Positioned(
-                      bottom: 0,
-                      right: 0,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: const BoxDecoration(
-                          color: AppColors.primary,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.camera_alt,
-                          color: Colors.white,
-                          size: 11,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(width: 14),
-
-              // Dynamic Name, Mobile, Email & City
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _userName,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.phone_android_rounded,
-                          color: Color(0xFF064E3B),
-                          size: 13,
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            _userMobile,
-                            style: const TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 11.5,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.mail_outline_rounded,
-                          color: Color(0xFF064E3B),
-                          size: 13,
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            _userEmail,
-                            style: const TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 11.5,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.location_on_rounded,
-                          color: Color(0xFF064E3B),
-                          size: 13,
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            _userCity,
-                            style: const TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 11.5,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 14),
-          const Divider(height: 1, color: Color(0xFF86EFAC)),
-          const SizedBox(height: 10),
-
-          // Pilgrim Stats Summary Row
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _buildPilgrimStatPill('2 Booked Trips', 'Past Journeys'),
-              Container(height: 20, width: 1, color: const Color(0xFF86EFAC)),
-              _buildPilgrimStatPill('4 Wishlist Packages', 'Saved Packages'),
-              Container(height: 20, width: 1, color: const Color(0xFF86EFAC)),
-              _buildPilgrimStatPill('Verified Pilgrim ✓', 'KSA Ready'),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPilgrimStatPill(String title, String subtitle) {
-    return Column(
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            color: Color(0xFF064E3B),
-            fontSize: 11.5,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 1),
-        Text(
-          subtitle,
-          style: const TextStyle(
-            color: Color(0xFFB45309),
-            fontSize: 9.5,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-
-  // Personal Information Edit Modal
-  void _showEditPersonalDataModal(BuildContext context) {
-    final nameController = TextEditingController(text: _userName);
-    final mobileController = TextEditingController(text: _userMobile);
-    final emailController = TextEditingController(text: _userEmail);
-    final cityController = TextEditingController(text: _userCity);
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (modalContext) {
-        return Container(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
-          ),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+          // 1. Centered Avatar / Smart Initials Badge
+          InkWell(
+            onTap: () => _showProfilePhotoOptions(context),
+            borderRadius: BorderRadius.circular(42),
+            child: Stack(
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: const [
-                        Icon(Icons.edit_note_rounded,
-                            color: Color(0xFF064E3B), size: 24),
-                        SizedBox(width: 8),
-                        Text(
-                          'Edit Pilgrim Information',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF064E3B),
-                          ),
-                        ),
-                      ],
+                Container(
+                  width: 76,
+                  height: 76,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: AppColors.royalGold,
+                      width: 2.2,
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded,
-                          color: Color(0xFF6B7280), size: 20),
-                      onPressed: () => Navigator.pop(modalContext),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                // Name
-                const Text('Full Name',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF173B2B))),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: nameController,
-                  style:
-                      const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-                  decoration: _buildModalInputDecoration(
-                      hint: 'Full Name', icon: Icons.person_outline_rounded),
-                ),
-                const SizedBox(height: 12),
-
-                // Mobile Number
-                const Text('Mobile Number',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF173B2B))),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: mobileController,
-                  keyboardType: TextInputType.phone,
-                  style:
-                      const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-                  decoration: _buildModalInputDecoration(
-                      hint: 'Mobile Number',
-                      icon: Icons.phone_android_rounded),
-                ),
-                const SizedBox(height: 12),
-
-                // Email Address
-                const Text('Email Address',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF173B2B))),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  style:
-                      const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-                  decoration: _buildModalInputDecoration(
-                      hint: 'Email Address', icon: Icons.mail_outline_rounded),
-                ),
-                const SizedBox(height: 12),
-
-                // Departure City
-                const Text('Home / Departure City',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF173B2B))),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: cityController,
-                  style:
-                      const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-                  decoration: _buildModalInputDecoration(
-                      hint: 'Departure City',
-                      icon: Icons.location_city_rounded),
-                ),
-                const SizedBox(height: 20),
-
-                // Save Button
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      setState(() {
-                        _userName = nameController.text.trim();
-                        _userMobile = mobileController.text.trim();
-                        _userEmail = emailController.text.trim();
-                        _userCity = cityController.text.trim();
-                      });
-                      Navigator.pop(modalContext);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          backgroundColor: Color(0xFF064E3B),
-                          content: Text(
-                              '🎉 Pilgrim Profile Updated Successfully!'),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.check_circle_rounded,
-                        color: Color(0xFFD4AF37), size: 20),
-                    label: const Text(
-                      'Save Profile Changes',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.bold,
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.royalGold.withValues(alpha: 0.25),
+                        blurRadius: 8,
+                        offset: const Offset(0, 3),
                       ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(38),
+                    child: _buildAvatarContent(),
+                  ),
+                ),
+                Positioned(
+                  bottom: 0,
+                  right: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: const BoxDecoration(
+                      color: AppColors.primary,
+                      shape: BoxShape.circle,
                     ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF064E3B),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      elevation: 2,
+                    child: const Icon(
+                      Icons.camera_alt,
+                      color: Colors.white,
+                      size: 12,
                     ),
                   ),
                 ),
               ],
             ),
           ),
+
+          const SizedBox(height: 12),
+
+          // 2. Centered Name
+          Text(
+            _userName,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+
+          const SizedBox(height: 6),
+
+          // 3. Centered Verified Mobile & Location
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            children: [
+              const Icon(
+                Icons.phone_android_rounded,
+                color: Color(0xFF064E3B),
+                size: 14,
+              ),
+              Text(
+                _userMobile.startsWith('+91')
+                    ? _userMobile
+                    : '+91 $_userMobile',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  '•',
+                  style: TextStyle(
+                    color: Color(0xFF064E3B),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              const Icon(
+                Icons.location_on_rounded,
+                color: Color(0xFF064E3B),
+                size: 14,
+              ),
+              Text(
+                _formattedLocation,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+
+          if (_userEmail.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              _userEmail,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 11.5,
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 14),
+
+          // 4. Quick Action Pills: Edit Profile + My Journeys
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              InkWell(
+                onTap: () => _showEditPersonalDataModal(context),
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: const Color(0xFF064E3B).withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.edit_outlined,
+                        size: 14,
+                        color: Color(0xFF064E3B),
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        'Edit Profile',
+                        style: TextStyle(
+                          color: Color(0xFF064E3B),
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (widget.onViewAllBookingsTap != null) ...[
+                const SizedBox(width: 10),
+                InkWell(
+                  onTap: widget.onViewAllBookingsTap,
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF064E3B),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.confirmation_number_outlined,
+                          size: 14,
+                          color: Color(0xFFD4AF37),
+                        ),
+                        SizedBox(width: 5),
+                        Text(
+                          'My Bookings',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showEditPersonalDataModal(BuildContext context) {
+    final nameController = TextEditingController(text: _userName);
+    final emailController = TextEditingController(text: _userEmail);
+    final cityController = TextEditingController(text: _userCity);
+    final stateController = TextEditingController(text: _userState);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (modalContext, setModalState) {
+            return Container(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(modalContext).viewInsets.bottom,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(
+                              Icons.edit_note_rounded,
+                              color: Color(0xFF064E3B),
+                              size: 24,
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'Edit Pilgrim Profile',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF064E3B),
+                              ),
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: Color(0xFF6B7280),
+                            size: 20,
+                          ),
+                          onPressed: () => Navigator.pop(modalContext),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    const Text(
+                      'Full Name *',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF173B2B),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextFormField(
+                      controller: nameController,
+                      textCapitalization: TextCapitalization.words,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF173B2B),
+                      ),
+                      decoration: _buildModalInputDecoration(
+                        hint: 'Enter your full name',
+                        icon: Icons.person_outline_rounded,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    const Text(
+                      'Verified WhatsApp Mobile (Locked)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextFormField(
+                      initialValue: '+91 $_userMobile',
+                      enabled: false,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF64748B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                      decoration: _buildModalInputDecoration(
+                        hint: 'Mobile Number',
+                        icon: Icons.verified_user_outlined,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    const Text(
+                      'Email Address (Optional)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF173B2B),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextFormField(
+                      controller: emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF173B2B),
+                      ),
+                      decoration: _buildModalInputDecoration(
+                        hint: 'Optional — leave blank if not needed',
+                        icon: Icons.mail_outline_rounded,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'City',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF173B2B),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              TextFormField(
+                                controller: cityController,
+                                textCapitalization: TextCapitalization.words,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF173B2B),
+                                ),
+                                decoration: _buildModalInputDecoration(
+                                  hint: 'e.g. Bengaluru',
+                                  icon: Icons.location_city_rounded,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'State',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF173B2B),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              TextFormField(
+                                controller: stateController,
+                                textCapitalization: TextCapitalization.words,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF173B2B),
+                                ),
+                                decoration: _buildModalInputDecoration(
+                                  hint: 'e.g. Karnataka',
+                                  icon: Icons.map_outlined,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSavingProfile
+                            ? null
+                            : () async {
+                          final newName = nameController.text.trim();
+                          if (newName.isEmpty) return;
+
+                          setModalState(() => _isSavingProfile = true);
+                          final ok = await ApiService.updateUserProfile({
+                            'full_name': newName,
+                            'email': emailController.text.trim(),
+                            'city': cityController.text.trim(),
+                            'state': stateController.text.trim(),
+                          });
+                          setModalState(() => _isSavingProfile = false);
+
+                          if (!mounted) return;
+                          if (ok) {
+                            if (!mounted) return;
+                            setState(() {
+                              _userName = newName;
+                              _userEmail = emailController.text.trim();
+                              _userCity = cityController.text.trim();
+                              _userState = stateController.text.trim();
+                            });
+                            Navigator.pop(modalContext);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                backgroundColor: Color(0xFF064E3B),
+                                content: Text(
+                                  'Pilgrim profile saved to server!',
+                                ),
+                              ),
+                            );
+                          } else {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                backgroundColor: const Color(0xFFDC2626),
+                                content: Text(
+                                  ApiService.lastError.isNotEmpty
+                                      ? ApiService.lastError
+                                      : 'Could not save profile changes.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: _isSavingProfile
+                            ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                            : const Icon(
+                          Icons.check_circle_rounded,
+                          color: Color(0xFFD4AF37),
+                          size: 20,
+                        ),
+                        label: const Text(
+                          'Save Profile Changes',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF064E3B),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          elevation: 2,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -688,223 +866,115 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  void _showEnvironmentSwitcherModal(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (modalContext) {
-        return StatefulBuilder(
-          builder: (modalContext, setModalState) {
-            return Material(
-              color: Colors.white,
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(24)),
-              child: Container(
-                padding: const EdgeInsets.all(22),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: const [
-                            Icon(Icons.dns_rounded,
-                                color: Color(0xFF064E3B), size: 22),
-                            SizedBox(width: 8),
-                            Text(
-                              'Select Backend API Target',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF064E3B),
-                              ),
-                            ),
-                          ],
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded,
-                              color: Color(0xFF6B7280), size: 20),
-                          onPressed: () => Navigator.pop(modalContext),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    ListTile(
-                      leading: Icon(
-                        Icons.developer_board_rounded,
-                        color: ApiService.currentEnvironment ==
-                                AppEnvironment.localXampp
-                            ? const Color(0xFF064E3B)
-                            : const Color(0xFF6B7280),
-                      ),
-                      title: const Text('Local XAMPP Development Server',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 13.5)),
-                      subtitle: Text(
-                          'http://localhost:8080/umrahago_api • Local PHP/MySQL',
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              color: ApiService.currentEnvironment ==
-                                      AppEnvironment.localXampp
-                                  ? const Color(0xFF064E3B)
-                                  : const Color(0xFF6B7280))),
-                      trailing: ApiService.currentEnvironment ==
-                              AppEnvironment.localXampp
-                          ? const Icon(Icons.check_circle_rounded,
-                              color: Color(0xFF064E3B), size: 20)
-                          : null,
-                      onTap: () async {
-                        await ApiService.switchEnvironment(
-                            AppEnvironment.localXampp);
-                        setState(() {});
-                        Navigator.pop(modalContext);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            backgroundColor: Color(0xFF064E3B),
-                            content: Text(
-                                '🟢 Switched to Local XAMPP PHP API (Port 8080)'),
-                          ),
-                        );
-                      },
-                    ),
-                    const Divider(height: 1, color: Color(0xFFF3F4F6)),
-                    ListTile(
-                      leading: Icon(
-                        Icons.computer_rounded,
-                        color: ApiService.currentEnvironment ==
-                                AppEnvironment.localFlask
-                            ? const Color(0xFF064E3B)
-                            : const Color(0xFF6B7280),
-                      ),
-                      title: const Text('Local Flask Development Server',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 13.5)),
-                      subtitle: Text(
-                          '${ApiService.localFlaskUrl} • Local Python/Flask',
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              color: ApiService.currentEnvironment ==
-                                      AppEnvironment.localFlask
-                                  ? const Color(0xFF064E3B)
-                                  : const Color(0xFF6B7280))),
-                      trailing: ApiService.currentEnvironment ==
-                              AppEnvironment.localFlask
-                          ? const Icon(Icons.check_circle_rounded,
-                              color: Color(0xFF064E3B), size: 20)
-                          : null,
-                      onTap: () async {
-                        await ApiService.switchEnvironment(
-                            AppEnvironment.localFlask);
-                        setState(() {});
-                        Navigator.pop(modalContext);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            backgroundColor: Color(0xFF064E3B),
-                            content: Text(
-                                '🔵 Switched to Local Flask API (Port 5000)'),
-                          ),
-                        );
-                      },
-                    ),
-                    const Divider(height: 1, color: Color(0xFFF3F4F6)),
-                    ListTile(
-                      leading: Icon(
-                        Icons.cloud_done_rounded,
-                        color: ApiService.currentEnvironment ==
-                                AppEnvironment.production
-                            ? const Color(0xFFB45309)
-                            : const Color(0xFF6B7280),
-                      ),
-                      title: const Text('Production VPS Server',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 13.5)),
-                      subtitle: Text(
-                          'https://api.umrahago.com • Live Production',
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              color: ApiService.currentEnvironment ==
-                                      AppEnvironment.production
-                                  ? const Color(0xFFB45309)
-                                  : const Color(0xFF6B7280))),
-                      trailing: ApiService.currentEnvironment ==
-                              AppEnvironment.production
-                          ? const Icon(Icons.check_circle_rounded,
-                              color: Color(0xFFB45309), size: 20)
-                          : null,
-                      onTap: () async {
-                        await ApiService.switchEnvironment(
-                            AppEnvironment.production);
-                        setState(() {});
-                        Navigator.pop(modalContext);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            backgroundColor: Color(0xFFB45309),
-                            content: Text(
-                                '🟡 Switched to Production VPS (api.umrahago.com)'),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
 
-  // 1. Account Settings List Card
-  Widget _buildAccountSettingsCard(BuildContext context) {
+
+  Widget _buildAgentPortalCard(BuildContext context) {
     return Container(
+      width: double.infinity,
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.borderLight),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF0D7A5D), Color(0xFF064E3B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: const Color(0xFFD4AF37),
+          width: 1.4,
+        ),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withOpacity(0.04),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
+            color: const Color(0xFF064E3B).withValues(alpha: 0.30),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
           ),
         ],
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        child: Column(
-          children: [
-            _buildSettingsTile(
-              icon: Icons.dns_outlined,
-              title: 'API Target Environment',
-              subtitle:
-                  'Target: ${ApiService.currentEnvironment.name.toUpperCase()} (${ApiService.activeBaseUrl})',
-              onTap: () => _showEnvironmentSwitcherModal(context),
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          onTap: () {
+            if (widget.onSwitchRole != null) {
+              widget.onSwitchRole!(UserRole.travelAgent);
+            }
+          },
+          borderRadius: BorderRadius.circular(22),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFFFF0A5), Color(0xFFEAA72A)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFB45309).withValues(alpha: 0.35),
+                        blurRadius: 8,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.storefront_rounded,
+                    color: Color(0xFF064E3B),
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Travel Agent Portal',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'Partner With Us — Login via OTP to manage packages & CRM leads.',
+                        style: TextStyle(
+                          color: Color(0xFFFDE68A),
+                          fontSize: 11.5,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.arrow_forward_rounded,
+                    color: Color(0xFFD4AF37),
+                    size: 18,
+                  ),
+                ),
+              ],
             ),
-            const Divider(height: 1, indent: 50, color: AppColors.borderLight),
-            _buildSettingsTile(
-              icon: Icons.lock_outline,
-              title: 'Security & Password',
-              subtitle: 'Manage password & 2FA',
-              onTap: () {},
-            ),
-            const Divider(height: 1, indent: 50, color: AppColors.borderLight),
-            _buildSettingsTile(
-              icon: Icons.notifications_none_outlined,
-              title: 'Notification Preferences',
-              subtitle: 'Manage alerts & push notifications',
-              onTap: () {},
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  // 2. Help & Legal List Card
   Widget _buildHelpSupportCard(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
@@ -913,7 +983,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         border: Border.all(color: AppColors.borderLight),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withOpacity(0.04),
+            color: AppColors.primary.withValues(alpha: 0.04),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),
@@ -924,13 +994,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         borderRadius: BorderRadius.circular(16),
         child: Column(
           children: [
-            _buildSettingsTile(
-              icon: Icons.headset_mic_outlined,
-              title: 'Pilgrim 24/7 Support',
-              subtitle: 'Chat with our travel experts',
-              onTap: () {},
-            ),
-            const Divider(height: 1, indent: 50, color: AppColors.borderLight),
             _buildSettingsTile(
               icon: Icons.quiz_outlined,
               title: 'FAQs & Guidelines',
@@ -949,7 +1012,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               icon: Icons.policy_outlined,
               title: 'Privacy Policy & Terms',
               subtitle: 'Read terms & conditions',
-              onTap: () {},
+              onTap: () => _launchExternalUrl('https://www.umrahago.com/terms'),
             ),
           ],
         ),
@@ -957,7 +1020,170 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // Settings List Tile Helper
+  Widget _buildSocialMediaCard(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.borderLight),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.04),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.share_rounded, color: Color(0xFF064E3B), size: 18),
+              SizedBox(width: 8),
+              Text(
+                'Connect with us on social media',
+                style: TextStyle(
+                  color: Color(0xFF064E3B),
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () =>
+                      _launchExternalUrl('https://www.youtube.com/@umrahago'),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.play_circle_fill_rounded,
+                          color: Color(0xFFFF0000),
+                          size: 18,
+                        ),
+                        SizedBox(width: 4),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'YouTube',
+                              style: TextStyle(
+                                color: Color(0xFF991B1B),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: InkWell(
+                  onTap: () =>
+                      _launchExternalUrl('https://www.facebook.com/umrahago'),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.facebook_rounded,
+                          color: Color(0xFF1877F2),
+                          size: 18,
+                        ),
+                        SizedBox(width: 4),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Facebook',
+                              style: TextStyle(
+                                color: Color(0xFF1E40AF),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: InkWell(
+                  onTap: () =>
+                      _launchExternalUrl('https://www.instagram.com/umrahago'),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFDF2F8),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFBCFE8)),
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.camera_alt_rounded,
+                          color: Color(0xFFE4405F),
+                          size: 18,
+                        ),
+                        SizedBox(width: 4),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Instagram',
+                              style: TextStyle(
+                                color: Color(0xFF9D174D),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSettingsTile({
     required IconData icon,
     required String title,
@@ -997,48 +1223,57 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // Modern Minimalist Short & Sweet Log Out Button
   Widget _buildLogoutButton(BuildContext context) {
     return Center(
       child: AnimatedTouchCard(
-        onTap: () {
+        onTap: () async {
+          await ApiService.clearToken(role: 'pilgrim');
+          globalProfileImageNotifier.value = null;
+          if (!mounted) return;
+          if (!mounted) return;
+          setState(() {
+            _loggedOutLocally = true;
+            _localAccountOverride = null;
+            _profileImageFile = null;
+            _profilePicRelPath = null;
+          });
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               backgroundColor: AppColors.primary,
               duration: Duration(seconds: 2),
-              content: Text('Logged out successfully.'),
+              content: Text('Logged out cleanly. Continuing as Guest Pilgrim.'),
             ),
           );
-
           Navigator.of(context).pushAndRemoveUntil(
             MaterialPageRoute(
-              builder: (context) => const LoginScreen(
+              builder: (context) => const MainNavigationScreen(
                 initialRole: UserRole.pilgrimUser,
+                userData: {'is_guest': true},
               ),
             ),
-            (route) => false,
+                (route) => false,
           );
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 11),
           decoration: BoxDecoration(
-            color: const Color(0xFFFEF2F2), // Soft Acoustic Crimson Tint
-            borderRadius: BorderRadius.circular(24), // Elegant Pill Capsule Shape
+            color: const Color(0xFFFEF2F2),
+            borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: const Color(0xFFFCA5A5), // Delicate Crimson Border
+              color: const Color(0xFFFCA5A5),
               width: 1,
             ),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFFDC2626).withOpacity(0.08),
+                color: const Color(0xFFDC2626).withValues(alpha: 0.08),
                 blurRadius: 10,
                 offset: const Offset(0, 4),
               ),
             ],
           ),
-          child: Row(
+          child: const Row(
             mainAxisSize: MainAxisSize.min,
-            children: const [
+            children: [
               Icon(
                 Icons.logout_rounded,
                 color: Color(0xFFDC2626),
@@ -1061,12 +1296,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // App Version & Embedded Aimslify Website Link Footer
-  Widget _buildAppVersionFooter() {
+  Widget _buildAppVersionFooter(BuildContext context) {
     return Column(
       children: [
         const Text(
-          'UmrahaGo v1.0.0',
+          'UmrahaGo v2.0.0',
           style: TextStyle(
             color: AppColors.textSecondary,
             fontSize: 11,
@@ -1080,10 +1314,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             const Text(
               'Made with ',
-              style: TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 11,
-              ),
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
             ),
             const Icon(
               Icons.favorite_rounded,
@@ -1092,20 +1323,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const Text(
               ' by ',
-              style: TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 11,
-              ),
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
             ),
             InkWell(
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    backgroundColor: AppColors.primary,
-                    content: Text('Opening www.aimslify.com...'),
-                  ),
-                );
-              },
+              onTap: () => _launchExternalUrl('https://www.aimslify.com'),
               borderRadius: BorderRadius.circular(4),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
@@ -1116,7 +1337,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     fontSize: 11.5,
                     fontWeight: FontWeight.bold,
                     decoration: TextDecoration.underline,
-                    decorationColor: AppColors.primary.withOpacity(0.6),
+                    decorationColor: AppColors.primary.withValues(alpha: 0.6),
                   ),
                 ),
               ),
@@ -1139,26 +1360,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       if (pickedFile != null && mounted) {
         final imageFile = File(pickedFile.path);
-        setState(() {
-          _profileImageFile = imageFile;
-        });
+        setState(() => _profileImageFile = imageFile);
         globalProfileImageNotifier.value = imageFile;
 
-        // Upload photo to backend server /assets/profiles/
         final uploadedUrl = await ApiService.uploadProfileAvatar(imageFile);
 
         if (mounted) {
-          final msg = (uploadedUrl != null && uploadedUrl.isNotEmpty)
-              ? '🎉 Profile photo uploaded & saved to server!'
-              : '🎉 Profile photo updated locally!';
-
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: const Color(0xFF064E3B),
-              duration: const Duration(seconds: 3),
-              content: Text(msg),
-            ),
-          );
+          if (uploadedUrl != null && uploadedUrl.isNotEmpty) {
+            setState(() {
+              _profilePicRelPath = uploadedUrl;
+              _profileImageFile = null; // Let CachedNetworkImage render server asset
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                backgroundColor: Color(0xFF064E3B),
+                duration: Duration(seconds: 3),
+                content: Text('Profile photo uploaded & saved to server!'),
+              ),
+            );
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: const Color(0xFFB45309),
+                content: Text(
+                  ApiService.lastError.isNotEmpty
+                      ? ApiService.lastError
+                      : 'Photo preview updated locally.',
+                ),
+              ),
+            );
+          }
         }
       }
     } catch (e) {
@@ -1173,7 +1404,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _removeCustomPhoto() async {
+    final removed = await ApiService.removeProfileAvatar();
+    if (!mounted) return;
+    if (removed) {
+      globalProfileImageNotifier.value = null;
+      setState(() {
+        _profileImageFile = null;
+        _profilePicRelPath = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFF064E3B),
+          content: Text('Reverted to Smart Initials badge!'),
+        ),
+      );
+    }
+  }
+
   void _showProfilePhotoOptions(BuildContext context) {
+    final hasCustomPhoto = _profileImageFile != null ||
+        (_profilePicRelPath != null && _profilePicRelPath!.isNotEmpty);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1190,10 +1442,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: const [
-                        Icon(Icons.camera_enhance_rounded,
-                            color: Color(0xFF064E3B), size: 22),
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.camera_enhance_rounded,
+                          color: Color(0xFF064E3B),
+                          size: 22,
+                        ),
                         SizedBox(width: 8),
                         Text(
                           'Update Profile Photo',
@@ -1206,21 +1461,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ],
                     ),
                     IconButton(
-                      icon: const Icon(Icons.close_rounded,
-                          color: Color(0xFF6B7280), size: 20),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Color(0xFF6B7280),
+                        size: 20,
+                      ),
                       onPressed: () => Navigator.pop(modalContext),
                     ),
                   ],
                 ),
                 const SizedBox(height: 14),
                 ListTile(
-                  leading: const Icon(Icons.camera_alt_rounded,
-                      color: Color(0xFF064E3B)),
-                  title: const Text('Capture via Camera',
-                      style: TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 13.5)),
-                  subtitle: const Text('Take a photo using device camera',
-                      style: TextStyle(fontSize: 11.5)),
+                  leading: const Icon(
+                    Icons.camera_alt_rounded,
+                    color: Color(0xFF064E3B),
+                  ),
+                  title: const Text(
+                    'Capture via Camera',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Take a photo using device camera',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
                   onTap: () {
                     Navigator.pop(modalContext);
                     _pickProfileImage(ImageSource.camera);
@@ -1228,18 +1494,51 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 const Divider(height: 1, color: Color(0xFFF3F4F6)),
                 ListTile(
-                  leading: const Icon(Icons.photo_library_rounded,
-                      color: Color(0xFF064E3B)),
-                  title: const Text('Upload from Gallery',
-                      style: TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 13.5)),
-                  subtitle: const Text('Choose a photo from device storage',
-                      style: TextStyle(fontSize: 11.5)),
+                  leading: const Icon(
+                    Icons.photo_library_rounded,
+                    color: Color(0xFF064E3B),
+                  ),
+                  title: const Text(
+                    'Upload from Gallery',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Choose a photo from device storage',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
                   onTap: () {
                     Navigator.pop(modalContext);
                     _pickProfileImage(ImageSource.gallery);
                   },
                 ),
+                if (hasCustomPhoto) ...[
+                  const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.delete_outline_rounded,
+                      color: Color(0xFFDC2626),
+                    ),
+                    title: const Text(
+                      'Remove Photo (Use Initials Badge)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13.5,
+                        color: Color(0xFFDC2626),
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Deletes custom photo & restores Smart Initials',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    onTap: () {
+                      Navigator.pop(modalContext);
+                      _removeCustomPhoto();
+                    },
+                  ),
+                ],
               ],
             ),
           ),

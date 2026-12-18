@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'location_utils.dart';
@@ -8,8 +9,8 @@ import 'location_utils.dart';
 /// Active API Target Environment Enum
 enum AppEnvironment {
   localFlask, // Local Flask Python API (Port 5000)
-  localXampp, // Local XAMPP PHP API (http://localhost:8080/umrahago_api)
-  production, // Production cPanel VPS (https://api.umrahago.com)
+  localXampp, // Legacy Local XAMPP PHP API
+  production, // Production VPS (https://api.umrahago.com)
 }
 
 /// Internal result wrapper to distinguish network errors from 4xx API rejections
@@ -24,8 +25,7 @@ class ApiService {
   // ⚡ INSTANT DEV / PROD TOGGLE
   // ==========================================================================
 
-  // 🟢 MODE 1: LOCAL FLASK PYTHON API (Port 5000 - Recommended for umrahago_backend)
-  // Note: Use 'http://10.0.2.2:5000' for Android Emulator, 'http://localhost:5000' for USB (adb reverse tcp:5000 tcp:5000) or Web/iOS, or 'http://192.168.1.5:5000' for Wi-Fi physical phone.
+  // 🟢 MODE 1: LOCAL FLASK PYTHON API (Port 5000 - UmrahaGo V2 Backend)
   static AppEnvironment _activeEnv = AppEnvironment.localFlask;
   static bool useProductionMode = false;
   static String activeBaseUrl = 'http://10.0.2.2:5000';
@@ -41,6 +41,9 @@ class ApiService {
   static String localWifiFlaskUrl = 'http://192.168.1.5:5000';
   static String productionUrl = 'https://api.umrahago.com';
 
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  static const String _localWishlistKey = 'guest_wishlist_pkg_ids';
+
   // ==========================================================================
 
   static AppEnvironment get currentEnvironment =>
@@ -49,35 +52,37 @@ class ApiService {
   static String get flaskBaseUrl => activeBaseUrl;
   static String get baseUrl => activeBaseUrl;
 
-  /// Resolves image asset URLs uploaded to backend `assets/` directory (profiles, packages, makkah/madinah hotels)
-  static String getImageUrl(String? path,
-      {String fallback =
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600'}) {
+  /// Resolves image asset URLs uploaded to backend `assets/` directory
+  static String getImageUrl(
+      String? path, {
+        String fallback =
+        'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
+      }) {
     if (path == null || path.trim().isEmpty) return fallback;
     final cleanPath = path.trim();
 
     if (cleanPath.startsWith('http://') || cleanPath.startsWith('https://')) {
       return cleanPath;
     }
-
     if (cleanPath.startsWith('assets/')) {
       return '$activeBaseUrl/$cleanPath';
     }
-
     if (cleanPath.startsWith('/assets/')) {
       return '$activeBaseUrl$cleanPath';
     }
-
     if (cleanPath.startsWith('/')) {
       return '$activeBaseUrl/assets$cleanPath';
     }
-
     return '$activeBaseUrl/assets/$cleanPath';
   }
 
-  /// In-memory cache of the authenticated user's JWT token & latest error message.
+  /// In-memory cache of active session state & latest error/lock metadata.
   static String storedJwtToken = '';
+  static final Map<String, String> _roleTokensCache = <String, String>{};
+  static String activeRole = 'pilgrim'; // 'pilgrim' | 'agent'
   static String lastError = '';
+  static String lastErrorCode = ''; // e.g., SUBSCRIPTION_LOCKED, DUPLICATE_ACTIVE_ENQUIRY
+  static bool isSubscriptionLocked = false;
 
   /// Fast ordered list of fallback Flask hosts if primary target is unreachable
   static List<String> get candidateFlaskHosts => useProductionMode
@@ -92,13 +97,6 @@ class ApiService {
     'http://localhost:5000',
     'http://192.168.1.5:5000', // Physical Device over Wi-Fi LAN
     'https://api.umrahago.com',
-  ];
-
-  /// Legacy XAMPP PHP fallback hosts
-  static List<String> get candidatePhpHosts => [
-    'http://localhost:8080/umrahago_api',
-    'http://10.0.2.2:8080/umrahago_api',
-    'http://192.168.1.5:8080/umrahago_api',
   ];
 
   /// Switch environment dynamically
@@ -122,59 +120,152 @@ class ApiService {
   }
 
   // --------------------------------------------------------------------------
-  // 2. JWT TOKEN PERSISTENCE (SharedPreferences)
+  // 2. ENCRYPTED JWT TOKEN & ROLE PERSISTENCE (Isolated Pilgrim vs. Agent!)
   // --------------------------------------------------------------------------
 
-  static Future<void> saveToken(String token) async {
+  static Future<void> saveToken(String token, {String? role}) async {
+    final targetRole =
+    (role != null && role.trim().isNotEmpty) ? role.trim() : activeRole;
+    activeRole = targetRole;
     storedJwtToken = token;
+    _roleTokensCache[targetRole] = token;
+
     try {
+      await _secureStorage.write(key: 'jwt_token', value: token);
+      await _secureStorage.write(key: 'jwt_token_$targetRole', value: token);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('jwt_token', token);
+      await prefs.setString('jwt_token_$targetRole', token);
+      await prefs.setString('active_role', activeRole);
     } catch (_) {}
   }
 
-  static Future<String?> getToken() async {
-    if (storedJwtToken.isNotEmpty) return storedJwtToken;
+  static Future<String?> getToken({String? forRole}) async {
     try {
+      if (forRole != null && forRole.trim().isNotEmpty) {
+        final targetRole = forRole.trim();
+
+        // 1. Check role-specific in-memory cache first (never bleed another role's JWT!)
+        final cached = _roleTokensCache[targetRole];
+        if (cached != null && cached.isNotEmpty) {
+          return cached;
+        }
+
+        // 2. Check secure storage for this exact role
+        final roleTok = await _secureStorage.read(key: 'jwt_token_$targetRole');
+        if (roleTok != null && roleTok.isNotEmpty) {
+          _roleTokensCache[targetRole] = roleTok;
+          return roleTok;
+        }
+
+        // 3. Check SharedPreferences for this exact role
+        final prefs = await SharedPreferences.getInstance();
+        final prefTok = prefs.getString('jwt_token_$targetRole');
+        if (prefTok != null && prefTok.isNotEmpty) {
+          _roleTokensCache[targetRole] = prefTok;
+          return prefTok;
+        }
+        return null;
+      }
+
+      if (storedJwtToken.isNotEmpty) return storedJwtToken;
+
       final prefs = await SharedPreferences.getInstance();
-      storedJwtToken = prefs.getString('jwt_token') ?? '';
+      activeRole = prefs.getString('active_role') ?? activeRole;
+
+      // Prefer active role's dedicated key before generic fallback
+      final activeRoleSec =
+      await _secureStorage.read(key: 'jwt_token_$activeRole');
+      if (activeRoleSec != null && activeRoleSec.isNotEmpty) {
+        storedJwtToken = activeRoleSec;
+        _roleTokensCache[activeRole] = activeRoleSec;
+        return storedJwtToken;
+      }
+
+      final secTok = await _secureStorage.read(key: 'jwt_token');
+      if (secTok != null && secTok.isNotEmpty) {
+        storedJwtToken = secTok;
+        return storedJwtToken;
+      }
+
+      storedJwtToken = prefs.getString('jwt_token_$activeRole') ??
+          prefs.getString('jwt_token') ??
+          '';
       return storedJwtToken.isNotEmpty ? storedJwtToken : null;
     } catch (_) {
-      return null;
+      if (forRole != null && forRole.trim().isNotEmpty) {
+        final cached = _roleTokensCache[forRole.trim()];
+        return (cached != null && cached.isNotEmpty) ? cached : null;
+      }
+      return storedJwtToken.isNotEmpty ? storedJwtToken : null;
     }
   }
 
-  static Future<void> clearToken() async {
-    storedJwtToken = '';
+  static Future<bool> isLoggedIn({String? role}) async {
+    final tok = await getToken(forRole: role);
+    return tok != null && tok.isNotEmpty;
+  }
+
+  /// Clears ONLY the specified role's token when `role` is passed, preserving dual-role testing!
+  static Future<void> clearToken({String? role}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('jwt_token');
+      if (role != null && role.trim().isNotEmpty) {
+        final targetRole = role.trim();
+        _roleTokensCache.remove(targetRole);
+        await _secureStorage.delete(key: 'jwt_token_$targetRole');
+        await prefs.remove('jwt_token_$targetRole');
+
+        if (activeRole == targetRole) {
+          storedJwtToken = '';
+          await _secureStorage.delete(key: 'jwt_token');
+          await prefs.remove('jwt_token');
+        }
+      } else {
+        storedJwtToken = '';
+        _roleTokensCache.clear();
+        await _secureStorage.deleteAll();
+        await prefs.remove('jwt_token');
+        await prefs.remove('jwt_token_pilgrim');
+        await prefs.remove('jwt_token_agent');
+        await prefs.remove('active_role');
+      }
     } catch (_) {}
   }
 
-  static Future<Map<String, String>> _buildHeaders({bool auth = false}) async {
-    final headers = <String, String>{'Content-Type': 'application/json'};
-    if (auth) {
-      final token = await getToken();
-      if (token != null && token.isNotEmpty) {
-        headers['Authorization'] = 'Bearer $token';
-      }
+  static Future<Map<String, String>> _buildHeaders({
+    bool auth = false,
+    String? roleOverride,
+  }) async {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'X-Client-Platform': 'app',
+    };
+
+    // When roleOverride is given (e.g. 'pilgrim' or 'agent'), strictly fetch THAT role's JWT
+    // so an Agent token is never accidentally sent to a Pilgrim endpoint (or vice versa).
+    final String? token = (roleOverride != null && roleOverride.isNotEmpty)
+        ? await getToken(forRole: roleOverride)
+        : await getToken(forRole: activeRole);
+
+    if ((auth || token != null) && token != null && token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
     }
     return headers;
   }
 
   // --------------------------------------------------------------------------
-  // 3. INTERNAL FAST HTTP HELPERS (Smart Fallback Only on Network Failure)
+  // 3. INTERNAL FAST HTTP HELPERS (Smart Auto-Host Fallback)
   // --------------------------------------------------------------------------
 
   static void _logLocalWarning(String hostUrl, Object error) {
     print('''
 ================================================================================
-⚠️ LOCAL BACKEND UNREACHABLE: $hostUrl
+⚠️ LOCAL V2 BACKEND UNREACHABLE: $hostUrl
 Error: $error
-👉 1. Ensure XAMPP MySQL (Port 3306) is running.
+👉 1. Ensure XAMPP MySQL (Port 3306, DB: umrahago_db) is running.
 👉 2. Ensure Flask server is running: python app.py (Port 5000).
-👉 3. On USB device, run: adb reverse tcp:5000 tcp:5000
+👉 3. On physical USB device, run: adb reverse tcp:5000 tcp:5000
 ================================================================================
 ''');
   }
@@ -185,7 +276,7 @@ Error: $error
     required String endpoint,
     Map<String, String>? headers,
     Map<String, dynamic>? payload,
-    Duration timeout = const Duration(milliseconds: 2500),
+    Duration timeout = const Duration(milliseconds: 3500),
   }) async {
     final uri = Uri.parse('$hostUrl$endpoint');
     try {
@@ -219,17 +310,19 @@ Error: $error
     }
   }
 
-  /// Unified Flask request helper supporting GET, POST, PUT, DELETE.
-  /// Stops immediately if Flask responds with a valid business error (400/401/403/409)
-  /// instead of wasting time trying fallback hosts and erasing the real error message.
   static Future<Map<String, dynamic>?> _requestFlask(
       String method,
       String endpoint, {
         Map<String, dynamic>? payload,
         bool requiresAuth = false,
+        String? roleOverride,
       }) async {
     lastError = '';
-    final headers = await _buildHeaders(auth: requiresAuth);
+    lastErrorCode = '';
+    final headers = await _buildHeaders(
+      auth: requiresAuth,
+      roleOverride: roleOverride,
+    );
 
     final orderedHosts = <String>[
       if (!activeBaseUrl.contains('umrahago_api')) activeBaseUrl,
@@ -245,14 +338,11 @@ Error: $error
         payload: payload,
       );
 
-      // Network timeout/refused -> try next host
       if (attempt.isNetworkError || attempt.response == null) {
         continue;
       }
 
       final res = attempt.response!;
-
-      // Remember working host for instant 0-fallback subsequent requests
       activeBaseUrl = host;
 
       if (res.statusCode == 200 || res.statusCode == 201) {
@@ -264,21 +354,33 @@ Error: $error
         }
       }
 
+      // Only clear the scoped role token when an authenticated request actually had a token rejected
       if (res.statusCode == 401 && requiresAuth) {
-        await clearToken();
+        await clearToken(role: roleOverride ?? activeRole);
       }
 
-      // Extract clean backend error message (e.g. "Email or mobile already registered")
       try {
-        final errBody = json.decode(res.body);
-        lastError = errBody['message'] ??
+        final errBody = json.decode(res.body) as Map<String, dynamic>;
+        lastErrorCode =
+            (errBody['code'] ?? errBody['error'] ?? '').toString();
+        if (lastErrorCode == 'SUBSCRIPTION_LOCKED') {
+          isSubscriptionLocked = true;
+        }
+        lastError = (errBody['message'] ??
             errBody['error'] ??
-            'HTTP ${res.statusCode}: Request failed';
+            'HTTP ${res.statusCode}: Request failed')
+            .toString();
+
+        if (errBody.containsKey('is_new_user') ||
+            errBody.containsKey('cooldown_seconds') ||
+            lastErrorCode == 'SUBSCRIPTION_LOCKED' ||
+            lastErrorCode == 'DUPLICATE_ACTIVE_ENQUIRY') {
+          return {'success': false, ...errBody};
+        }
       } catch (_) {
         lastError = 'HTTP ${res.statusCode}: ${res.reasonPhrase}';
       }
 
-      // Stop fallback loop on real client/business errors (400, 401, 403, 409)
       if (res.statusCode >= 400 && res.statusCode < 500 && res.statusCode != 404) {
         return null;
       }
@@ -286,23 +388,236 @@ Error: $error
 
     if (lastError.isEmpty) {
       lastError =
-      'Cannot reach UmrahaGo server. Ensure Flask (port 5000) & XAMPP MySQL are running.';
+      'Cannot reach UmrahaGo V2 server. Ensure Flask (port 5000) & XAMPP MySQL are running.';
     }
     return null;
   }
 
   // --------------------------------------------------------------------------
-  // 4. AUTH & USERS CRUD (`/api/auth/...`)
+  // 4. V1 <-> V2 PACKAGE JSON NORMALIZER (Zero Broken UI Widgets!)
   // --------------------------------------------------------------------------
 
-  /// 1. API Health Check: `GET /api/health`
-  static Future<bool> checkHealth() async {
-    final data = await _requestFlask('GET', '/api/health');
-    return data != null &&
-        (data['success'] == true || data['status'] == 'success');
+  static Map<String, dynamic> _normalizePackageForUi(Map<String, dynamic> raw) {
+    final pkg = Map<String, dynamic>.from(raw);
+    final agency = (pkg['agency'] is Map)
+        ? Map<String, dynamic>.from(pkg['agency'])
+        : <String, dynamic>{};
+    final hotels = (pkg['hotels'] is List)
+        ? List<Map<String, dynamic>>.from(
+      (pkg['hotels'] as List).map((e) => Map<String, dynamic>.from(e)),
+    )
+        : <Map<String, dynamic>>[];
+    final itinerary = (pkg['itinerary'] is Map)
+    ? Map<String, dynamic>.from(pkg['itinerary'])
+        : <String, dynamic>{};
+
+    Map<String, dynamic>? findCityHotel(String target) {
+    for (final h in hotels) {
+    if ((h['city'] ?? '').toString().toLowerCase().contains(target)) {
+    return h;
+    }
+    }
+    return null;
+    }
+
+    final makkah = findCityHotel('makkah');
+    final madinah = findCityHotel('madina');
+    final najaf = findCityHotel('najaf') ?? findCityHotel('baghdad');
+
+    final bannerRel =
+    (pkg['banner_image_url'] ?? pkg['cover_image_url'] ?? '').toString();
+    final fullBannerUrl = getImageUrl(bannerRel);
+
+    pkg['id'] = pkg['package_id'] ?? pkg['id'];
+    pkg['title'] = pkg['pkg_name'] ?? pkg['title'] ?? 'Umrah Package';
+    pkg['category'] = pkg['pkg_cat'] ?? pkg['category'] ?? 'Economy';
+    pkg['destination_type'] =
+    pkg['pilgrimage_type'] ?? pkg['destination_type'] ?? 'Umrah';
+    pkg['departure_city'] = pkg['dept_city'] ?? pkg['departure_city'] ?? '';
+    pkg['departure_state'] = pkg['dept_state'] ?? pkg['departure_state'] ?? '';
+    pkg['price'] = pkg['package_price'] ?? pkg['price'] ?? 0.0;
+    pkg['duration_days'] = pkg['trip_duration'] ?? pkg['duration_days'] ?? 15;
+    pkg['validity_expiry_date'] =
+    pkg['last_booking_date'] ?? pkg['dept_date'] ?? '';
+    pkg['cover_image_url'] = fullBannerUrl;
+    pkg['banner_full_url'] = fullBannerUrl;
+
+    final resolvedAgentId =
+    int.tryParse('${agency['agent_id'] ?? pkg['agent_id'] ?? 1}') ?? 1;
+    pkg['agency_id'] = resolvedAgentId;
+    pkg['agent_id'] = resolvedAgentId;
+    pkg['agency_code'] =
+    agency['agency_code'] ?? 'UGA${1000 + resolvedAgentId}';
+    pkg['agency_name'] =
+    agency['agency_name'] ?? pkg['agency_name'] ?? 'Verified Partner';
+    pkg['agency_city'] = agency['city'] ?? pkg['agency_city'] ?? '';
+    pkg['trust_rating'] = agency['trust_rating'] ?? pkg['trust_rating'] ?? 4.5;
+
+    pkg['makkah_hotel'] = makkah?['hotel_name'] ?? pkg['makkah_hotel'] ?? '';
+    pkg['makkah_distance'] =
+    makkah?['walking_distance'] ?? pkg['makkah_distance'] ?? '';
+    pkg['makkah_nights'] =
+    (makkah?['nights'] ?? pkg['makkah_nights'] ?? '').toString();
+    pkg['hotel_rating_stars'] = '${makkah?['star_rating'] ?? 3}-Star';
+
+    pkg['madinah_hotel'] = madinah?['hotel_name'] ?? pkg['madinah_hotel'] ?? '';
+    pkg['madinah_distance'] =
+    madinah?['walking_distance'] ?? pkg['madinah_distance'] ?? '';
+    pkg['madinah_nights'] =
+    (madinah?['nights'] ?? pkg['madinah_nights'] ?? '').toString();
+
+    pkg['najaf_hotel'] = najaf?['hotel_name'] ?? pkg['najaf_hotel'] ?? '';
+    pkg['najaf_distance'] =
+    najaf?['walking_distance'] ?? pkg['najaf_distance'] ?? '';
+    pkg['najaf_nights'] =
+    (najaf?['nights'] ?? pkg['najaf_nights'] ?? '').toString();
+
+    final transportList = (itinerary['transport'] is List)
+    ? (itinerary['transport'] as List).join(', ')
+        : '';
+    final mealsList = (itinerary['meals'] is List)
+    ? (itinerary['meals'] as List).join(', ')
+        : '';
+    pkg['transport_type'] = transportList.isNotEmpty
+    ? transportList
+        : (pkg['transport_type'] ?? 'AC Luxury Bus');
+    pkg['meals_plan'] = mealsList.isNotEmpty
+    ? mealsList
+        : (pkg['meals_plan'] ?? 'Indian Buffet Meals');
+
+    return pkg;
   }
 
-  /// 2. User Registration (Guarantees all required Flask keys: first_name, last_name, mobile, email, city, state, password)
+  static String computeSmartInitials(String? fullName) {
+    final parts = (fullName ?? '')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return 'U';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts.last[0]).toUpperCase();
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. V2 PASSWORDLESS OTP AUTH (Pilgrim + Agent + Legacy Bridges)
+  // --------------------------------------------------------------------------
+
+  static Future<bool> checkHealth() async {
+    final data = await _requestFlask('GET', '/api/health');
+    return data != null && data['success'] == true;
+  }
+
+  static Future<bool> checkDbConnection() => checkHealth();
+
+  /// V2 Pilgrim Step 1: Send OTP (`POST /api/auth/pilgrim/send-otp`)
+  static Future<Map<String, dynamic>?> sendPilgrimOtp({
+    required String mobile,
+    String? fullName,
+    String? city,
+    String? state,
+    double? latitude,
+    double? longitude,
+  }) async {
+    return _requestFlask(
+      'POST',
+      '/api/auth/pilgrim/send-otp',
+      payload: {
+        'mobile': mobile.trim(),
+        if (fullName != null && fullName.trim().isNotEmpty)
+          'full_name': fullName.trim(),
+        if (city != null && city.trim().isNotEmpty)
+          'city': LocationUtils.normalizeCityName(city.trim()),
+        if (state != null && state.trim().isNotEmpty) 'state': state.trim(),
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
+      },
+    );
+  }
+
+  /// V2 Pilgrim Step 2: Verify OTP & Auto-Sync Guest Wishlist
+  static Future<Map<String, dynamic>?> verifyPilgrimOtp({
+    required String mobile,
+    required String otp,
+    String? city,
+    String? state,
+    double? latitude,
+    double? longitude,
+  }) async {
+    final data = await _requestFlask(
+      'POST',
+      '/api/auth/pilgrim/verify-otp',
+      payload: {
+        'mobile': mobile.trim(),
+        'otp': otp.trim(),
+        if (city != null && city.trim().isNotEmpty)
+          'city': LocationUtils.normalizeCityName(city.trim()),
+        if (state != null && state.trim().isNotEmpty) 'state': state.trim(),
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
+      },
+    );
+    if (data != null && data['success'] == true) {
+      final token = (data['token'] ?? '').toString();
+      if (token.isNotEmpty) {
+        await saveToken(token, role: 'pilgrim');
+        await syncGuestWishlistToCloud();
+      }
+    }
+    return data;
+  }
+
+  /// V2 Agent Step 1: Send Agency OTP (`POST /api/auth/agent/send-otp`)
+  static Future<Map<String, dynamic>?> sendAgentOtp({
+    required String mobile,
+    String? city,
+    String? state,
+    double? latitude,
+    double? longitude,
+  }) async {
+    return _requestFlask(
+      'POST',
+      '/api/auth/agent/send-otp',
+      payload: {
+        'mobile': mobile.trim(),
+        if (city != null && city.trim().isNotEmpty)
+          'city': LocationUtils.normalizeCityName(city.trim()),
+        if (state != null && state.trim().isNotEmpty) 'state': state.trim(),
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
+      },
+    );
+  }
+
+  /// V2 Agent Step 2: Verify Agency OTP (`POST /api/auth/agent/verify-otp`)
+  static Future<Map<String, dynamic>?> verifyAgentOtp({
+    required String mobile,
+    required String otp,
+  }) async {
+    final data = await _requestFlask(
+      'POST',
+      '/api/auth/agent/verify-otp',
+      payload: {'mobile': mobile.trim(), 'otp': otp.trim()},
+    );
+    if (data != null && data['success'] == true) {
+      final token = (data['token'] ?? '').toString();
+      if (token.isNotEmpty) {
+        await saveToken(token, role: 'agent');
+      }
+      final agency = data['agency'] as Map<String, dynamic>?;
+      final subStatus = (agency?['subscription_status'] ?? '').toString();
+      final canCreate = agency?['can_create_or_edit_packages'];
+      if (canCreate is bool) {
+        isSubscriptionLocked = !canCreate;
+      } else {
+        isSubscriptionLocked =
+        !(subStatus == 'Active' || subStatus == 'Trial');
+      }
+    }
+    return data;
+  }
+
+  /// Legacy V1 Compatibility Bridge: `registerUser`
   static Future<Map<String, dynamic>?> registerUser({
     String? firstName,
     String? lastName,
@@ -317,279 +632,181 @@ Error: $error
     String? agencyName,
     int? agencyId,
   }) async {
-    final nameParts = (fullName ?? '').trim().split(' ');
-    final derivedFirstName = (firstName != null && firstName.trim().isNotEmpty)
-        ? firstName.trim()
-        : (nameParts.isNotEmpty && nameParts.first.isNotEmpty
-            ? nameParts.first
-            : 'Pilgrim');
+    final isAgent = (userRole ?? '').toLowerCase().contains('agent');
+    final cleanMobile = (mobile ?? mobileOrEmail ?? '').trim();
+    final combinedName = (fullName != null && fullName.trim().isNotEmpty)
+        ? fullName.trim()
+        : '${firstName ?? ''} ${lastName ?? ''}'.trim();
 
-    final derivedLastName = (lastName != null && lastName.trim().isNotEmpty)
-        ? lastName.trim()
-        : (nameParts.length > 1 ? nameParts.sublist(1).join(' ') : 'User');
-
-    final inputContact =
-        (mobileOrEmail ?? mobile ?? email ?? '9876543210').trim();
-    final isEmailInput = inputContact.contains('@');
-
-    final derivedMobile = isEmailInput
-        ? '9876543210'
-        : (mobile != null && mobile.trim().isNotEmpty
-            ? mobile.trim()
-            : (inputContact.isNotEmpty ? inputContact : '9876543210'));
-
-    final derivedEmail = isEmailInput
-        ? inputContact.toLowerCase()
-        : (email != null && email.trim().isNotEmpty
-            ? email.trim().toLowerCase()
-            : 'pilgrim@umrahago.com');
-
-    final derivedCity = LocationUtils.normalizeCityName(
-        (city != null && city.trim().isNotEmpty) ? city.trim() : 'Bengaluru');
-    final derivedState = (state != null && state.trim().isNotEmpty)
-        ? state.trim()
-        : 'Karnataka';
-
-    final payload = {
-      'first_name': derivedFirstName,
-      'last_name': derivedLastName,
-      'mobile': derivedMobile,
-      'email': derivedEmail,
-      'city': derivedCity,
-      'state': derivedState,
-      'password': password.trim().isNotEmpty ? password.trim() : 'TestPassword123',
-      'full_name': (fullName ?? '$derivedFirstName $derivedLastName').trim(),
-      'mobile_or_email': inputContact,
-      'user_role': userRole ?? 'pilgrimUser',
-      if (agencyName != null) 'agency_name': agencyName.trim(),
-      if (agencyId != null) 'agency_id': agencyId,
-    };
-
-    final flaskRes = await _requestFlask(
-      'POST',
-      '/api/auth/register',
-      payload: payload,
-    );
-
-    if (flaskRes != null && flaskRes['success'] == true) {
-      final token = flaskRes['access_token'] ?? '';
-      if (token.toString().isNotEmpty) {
-        await saveToken(token.toString());
+    if (isAgent) {
+      final otpSend = await sendAgentOtp(mobile: cleanMobile);
+      if (otpSend == null || otpSend['success'] != true) return otpSend;
+      final otpCode = RegExp(r'^\d{4,6}$').hasMatch(password.trim())
+          ? password.trim()
+          : '1234';
+      final verified = await verifyAgentOtp(mobile: cleanMobile, otp: otpCode);
+      if (verified != null &&
+          verified['success'] == true &&
+          agencyName != null) {
+        await saveAgentKycStep1(
+          agencyName: agencyName,
+          ownerName: combinedName.isNotEmpty ? combinedName : 'Agency Owner',
+          whatsappNumber: cleanMobile,
+          email: email,
+        );
       }
-      return flaskRes;
+      return verified;
+    } else {
+      return sendPilgrimOtp(
+        mobile: cleanMobile,
+        fullName: combinedName.isNotEmpty ? combinedName : 'Pilgrim',
+        city: city,
+        state: state,
+      );
     }
-
-    // Only fall back to legacy PHP if Flask was completely unreachable
-    if (lastError.startsWith('Cannot reach')) {
-      final phpResponse = await _postWithFallback('register.php', payload);
-      if (phpResponse != null && phpResponse.statusCode == 200) {
-        final data = json.decode(phpResponse.body);
-        if (data['status'] == 'success' || data['success'] == true) {
-          return data;
-        }
-        lastError = data['message'] ?? 'Registration failed';
-      }
-    }
-
-    return null;
   }
 
-  /// 3. User Login: `POST /api/auth/login`
+  /// Legacy V1 Compatibility Bridge: `loginFlaskUser`
   static Future<Map<String, dynamic>?> loginFlaskUser({
     required String mobile,
     required String password,
     String userRole = 'pilgrimUser',
   }) async {
-    final payload = {
-      'mobile_or_email': mobile.trim(),
-      'mobile': mobile.trim(),
-      'password': password,
-      'user_role': userRole,
-    };
-
-    final data = await _requestFlask('POST', '/api/auth/login', payload: payload);
-    if (data != null && data['success'] == true) {
-      final token = data['access_token'] ?? data['token'] ?? '';
-      if (token.toString().isNotEmpty) {
-        await saveToken(token.toString());
-      }
-      return data;
+    final isAgent = userRole.toLowerCase().contains('agent');
+    final otpCode = password.trim();
+    if (isAgent) {
+      return verifyAgentOtp(mobile: mobile, otp: otpCode);
     }
+    return verifyPilgrimOtp(mobile: mobile, otp: otpCode);
+  }
 
-    if (lastError.startsWith('Cannot reach')) {
-      final user = await loginUser(
-        mobileOrEmail: mobile,
+  static Future<Map<String, dynamic>?> loginUser({
+    required String mobileOrEmail,
+    required String password,
+    required String userRole,
+  }) =>
+      loginFlaskUser(
+        mobile: mobileOrEmail,
         password: password,
         userRole: userRole,
       );
-      if (user != null) return {'success': true, 'user': user};
-    }
-    return null;
-  }
 
-  /// 4. Fetch Current User Profile: `GET /api/auth/profile`
+  // --------------------------------------------------------------------------
+  // 6. PROFILE & SMART INITIALS AVATAR (`GET/PUT /api/users/me` & `/api/agent/me`)
+  // --------------------------------------------------------------------------
+
   static Future<Map<String, dynamic>?> fetchUserProfile() async {
-    final token = await getToken();
-    if (token == null || token.isEmpty) {
-      lastError = 'No authentication token found. Please log in.';
-      return null;
+    if (activeRole == 'agent') {
+      final agentData = await fetchAgentProfile();
+      return agentData;
     }
-
     final data = await _requestFlask(
       'GET',
-      '/api/auth/profile',
+      '/api/auth/pilgrim/me',
       requiresAuth: true,
+      roleOverride: 'pilgrim',
     );
     if (data != null && data['success'] == true) {
-      return data['user'] as Map<String, dynamic>?;
+      final user = Map<String, dynamic>.from(data['user'] as Map);
+      user['initials'] ??= computeSmartInitials(user['full_name']?.toString());
+      return user;
     }
     return null;
   }
 
-  /// 5. Update Current User Profile: `PUT /api/auth/profile`
+  static Future<Map<String, dynamic>?> fetchPilgrimProfileOnly() =>
+      fetchUserProfile();
+
   static Future<bool> updateUserProfile(Map<String, dynamic> updates) async {
     final data = await _requestFlask(
       'PUT',
-      '/api/auth/profile',
+      '/api/users/me',
       payload: updates,
       requiresAuth: true,
+      roleOverride: 'pilgrim',
     );
     return data != null && data['success'] == true;
   }
 
-  /// 6. Upload Profile Avatar / Agency Logo: `POST /api/auth/upload-avatar`
+  /// Uploads Pilgrim Avatar (`POST /api/users/me/avatar`) or Agent Logo (`POST /api/agent/kyc/upload-media`)
   static Future<String?> uploadProfileAvatar(File imageFile) async {
     try {
-      final token = await getToken();
-      final uri = Uri.parse('$activeBaseUrl/api/auth/upload-avatar');
+      final token = await getToken(forRole: activeRole);
+      final isAgent = (activeRole == 'agent');
+      final endpoint =
+      isAgent ? '/api/agent/kyc/upload-media' : '/api/users/me/avatar';
+      final fieldName = isAgent ? 'agency_logo' : 'avatar';
 
-      final request = http.MultipartRequest('POST', uri);
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('$activeBaseUrl$endpoint'),
+      );
       if (token != null && token.isNotEmpty) {
         request.headers['Authorization'] = 'Bearer $token';
       }
-
       request.files.add(
-        await http.MultipartFile.fromPath(
-          'avatar',
-          imageFile.path,
-        ),
+        await http.MultipartFile.fromPath(fieldName, imageFile.path),
       );
 
-      final streamedResponse =
-          await request.send().timeout(const Duration(seconds: 15));
-      final response = await http.Response.fromStream(streamedResponse);
-
+      final streamed =
+      await request.send().timeout(const Duration(seconds: 25));
+      final response = await http.Response.fromStream(streamed);
       if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = json.decode(response.body);
+        final data = json.decode(response.body) as Map<String, dynamic>;
         if (data['success'] == true) {
-          final imageUrl = (data['image_url'] ?? data['logo_url'] ?? '').toString();
-          if (imageUrl.isNotEmpty) {
-            await updateUserProfile({'logo_url': imageUrl});
+          if (isAgent) {
+            final uploaded = data['uploaded'] as Map<String, dynamic>?;
+            return uploaded?['agency_logo_url']?.toString();
           }
-          return imageUrl;
+          return data['profile_pic_url']?.toString();
         }
-      } else {
-        print('Upload Avatar HTTP Error: ${response.statusCode} - ${response.body}');
       }
     } catch (e) {
-      print('Upload Avatar Error: $e');
+      lastError = 'Avatar upload failed: $e';
     }
     return null;
   }
 
-  /// Search Hotels in DB (`makkah_hotels` or `madinah_hotels` tables) via Flask `/api/hotels/<city>?search=<query>`
-  static Future<List<Map<String, dynamic>>> searchHotels({
-    required String city, // 'makkah', 'madinah', 'najaf'
-    String search = '',
-  }) async {
-    final cityParam = city.toLowerCase().trim();
-    final searchParam = search.trim();
+  /// Resets Pilgrim Avatar back to NULL
+  static Future<bool> removeProfileAvatar() async {
+    final data = await _requestFlask(
+      'DELETE',
+      '/api/users/me/avatar',
+      requiresAuth: true,
+      roleOverride: 'pilgrim',
+    );
+    return data != null && data['success'] == true;
+  }
 
-    final endpoint = cityParam.isEmpty
-        ? '/api/hotels?search=${Uri.encodeComponent(searchParam)}'
-        : '/api/hotels/$cityParam?search=${Uri.encodeComponent(searchParam)}';
 
-    final flaskData = await _requestFlask('GET', endpoint);
-
-    if (flaskData != null && (flaskData['success'] == true || flaskData['status'] == 'success')) {
-      final list = flaskData['hotels'] as List<dynamic>?;
-      if (list != null && list.isNotEmpty) {
-        return list.map((e) {
-          final m = Map<String, dynamic>.from(e);
-          final String hName = (m['hotel_name'] ?? m['name'] ?? '').toString();
-          final dynamic dist = m['walking_distance'] ?? m['distance'];
-          String distStr = '200 meters';
-          if (dist != null) {
-            final rawDist = dist.toString().trim();
-            if (rawDist.isNotEmpty) {
-              if (RegExp(r'^\d+$').hasMatch(rawDist)) {
-                distStr = '$rawDist meters';
-              } else {
-                distStr = rawDist;
-                if (!distStr.contains('m') && !distStr.contains('meter')) {
-                  distStr = '$distStr meters';
-                }
-              }
-            }
-          }
-          return {
-            'id': m['id'],
-            'hotel_name': hName,
-            'name': hName,
-            'walking_distance': distStr,
-            'distance': distStr,
-          };
-        }).toList();
-      }
+  static Future<List<dynamic>> fetchHomeBanners() async {
+    final data = await _requestFlask('GET', '/api/banners');
+    if (data != null && data['success'] == true && data['banners'] is List) {
+      final rawList = data['banners'] as List<dynamic>;
+      return rawList.map((b) {
+        if (b is! Map) return b;
+        final item = Map<String, dynamic>.from(b);
+        item['full_image_url'] = getImageUrl(item['image_url']?.toString());
+        return item;
+      }).toList();
     }
-
-    // Default Fallback matching DB schema columns from user's phpMyAdmin table
-    final defaultHotels = {
-      'makkah': [
-        {'hotel_name': 'Dar Al Ghufran - Al Safwah Towers Hotel', 'walking_distance': '210 meters'},
-        {'hotel_name': 'Al Marwa Rayhaan by Rotana', 'walking_distance': '220 meters'},
-        {'hotel_name': 'Dar Al Tawhid InterContinental', 'walking_distance': '240 meters'},
-        {'hotel_name': 'Al-Maqam al-Sakani Hotel', 'walking_distance': '260 meters'},
-        {'hotel_name': 'Al Massa Hotel', 'walking_distance': '270 meters'},
-        {'hotel_name': 'Dar Al Eiman Royal Hotel', 'walking_distance': '270 meters'},
-        {'hotel_name': 'Mira Saha Hotel', 'walking_distance': '280 meters'},
-        {'hotel_name': 'Abdul Aziz Abbas Huwait Hotel 1', 'walking_distance': '310 meters'},
-        {'hotel_name': 'Swissôtel Makkah', 'walking_distance': '310 meters'},
-        {'hotel_name': 'Mövenpick Hotel & Residence Hajar Tower Makkah', 'walking_distance': '310 meters'},
-        {'hotel_name': 'Conrad Jabal Omar Makkah', 'walking_distance': '340 meters'},
-      ],
-      'madinah': [
-        {'hotel_name': 'Anwar Al Madinah Mövenpick (5-Star)', 'walking_distance': '150 meters'},
-        {'hotel_name': 'Pullman Zamzam Madina (5-Star)', 'walking_distance': '100 meters'},
-        {'hotel_name': 'Dar Al Taqwa Hotel Madinah (5-Star)', 'walking_distance': '50 meters'},
-        {'hotel_name': 'Oberoi Hotel Madinah (5-Star)', 'walking_distance': '120 meters'},
-        {'hotel_name': 'Crowne Plaza Madinah (5-Star)', 'walking_distance': '200 meters'},
-        {'hotel_name': 'Shahd Al Madinah Hotel (5-Star)', 'walking_distance': '80 meters'},
-        {'hotel_name': 'Madinah Hilton Hotel (5-Star)', 'walking_distance': '100 meters'},
-        {'hotel_name': 'Saja Al Madinah Hotel (4-Star)', 'walking_distance': '400 meters'},
-        {'hotel_name': 'Taiba Front Hotel Madinah (4-Star)', 'walking_distance': '250 meters'},
-      ],
-      'najaf': [
-        {'hotel_name': 'Dar Al-Kafil Najaf Hotel (5-Star)', 'walking_distance': '100 meters'},
-        {'hotel_name': 'Qasr Al-Dur Najaf Hotel (5-Star)', 'walking_distance': '150 meters'},
-        {'hotel_name': 'Zamzam Najaf Hotel (4-Star)', 'walking_distance': '200 meters'},
-      ],
-    };
-
-    final cityList = defaultHotels[cityParam] ?? defaultHotels['makkah']!;
-    if (searchParam.isEmpty) return cityList;
-
-    return cityList.where((h) {
-      final name = h['hotel_name']!.toLowerCase();
-      return name.contains(searchParam.toLowerCase());
-    }).toList();
+    return <dynamic>[];
   }
 
   // --------------------------------------------------------------------------
-  // 5. PACKAGES, ITINERARIES & PERKS CRUD (`/api/packages/...`)
+  // 7. PACKAGES, 4-TIER GPS DISCOVERY & CITY SWITCHER (`/api/packages`)
   // --------------------------------------------------------------------------
 
-  /// Fetch all packages (tries Flask `/api/packages` first, falls back to PHP)
+  static Future<List<Map<String, dynamic>>> fetchActiveCities() async {
+    final data = await _requestFlask('GET', '/api/packages/cities');
+    if (data != null && data['success'] == true) {
+      return List<Map<String, dynamic>>.from(
+        (data['cities'] as List? ?? []).map((c) => Map<String, dynamic>.from(c)),
+      );
+    }
+    return [];
+  }
+
   static Future<List<dynamic>> fetchPackages({
     String? category,
     String? destinationType,
@@ -600,47 +817,415 @@ Error: $error
     double? lng,
     double? radiusKm,
   }) async {
+    if (agencyId != null && activeRole == 'agent') {
+      final agentPkgs = await fetchAgentOwnPackages();
+      if (agentPkgs.isNotEmpty) return agentPkgs;
+    }
+
     final queryParams = <String, String>{
-      if (category != null && category.isNotEmpty) 'category': category,
-      if (destinationType != null && destinationType.isNotEmpty)
-        'destination_type': destinationType,
-      if (departureCity != null && departureCity.isNotEmpty)
-        'departure_city': departureCity,
-      if (agencyId != null) 'agency_id': agencyId.toString(),
+      if (category != null && category.isNotEmpty && category != 'All')
+        'pkg_cat': category,
+      if (destinationType != null &&
+          destinationType.isNotEmpty &&
+          destinationType != 'All')
+        'pilgrimage_type': destinationType,
+      if (departureCity != null &&
+          departureCity.isNotEmpty &&
+          departureCity != 'All Cities')
+        'city': LocationUtils.normalizeCityName(departureCity),
       if (search != null && search.isNotEmpty) 'search': search,
       if (lat != null) 'lat': lat.toString(),
       if (lng != null) 'lng': lng.toString(),
-      if (radiusKm != null) 'radius_km': radiusKm.toString(),
     };
 
-    final queryString = queryParams.isNotEmpty
+    final qs = queryParams.isNotEmpty
         ? '?${Uri(queryParameters: queryParams).query}'
         : '';
 
-    final flaskData = await _requestFlask('GET', '/api/packages$queryString');
+    final flaskData = await _requestFlask(
+      'GET',
+      '/api/packages$qs',
+      roleOverride: 'pilgrim',
+    );
     if (flaskData != null && flaskData['success'] == true) {
-      return (flaskData['packages'] as List<dynamic>?) ?? [];
-    }
-
-    // Legacy PHP fallback
-    final response = await _getWithFallback('get_packages.php$queryString');
-    if (response != null && response.statusCode == 200) {
-      final data = json.decode(response.body);
-      if (data['status'] == 'success') return data['data'] ?? [];
+      final list = (flaskData['packages'] as List<dynamic>?) ?? [];
+      return list
+          .map(
+              (item) => _normalizePackageForUi(Map<String, dynamic>.from(item)))
+          .toList();
     }
     return [];
   }
 
-  /// Fetch single package with nested `itineraries` and `ziyarat_perks`
   static Future<Map<String, dynamic>?> fetchPackageDetail(int packageId) async {
-    final data = await _requestFlask('GET', '/api/packages/$packageId');
-    if (data != null && data['success'] == true) {
-      return data['package'] as Map<String, dynamic>?;
+    final data = await _requestFlask(
+      'GET',
+      '/api/packages/$packageId',
+      roleOverride: 'pilgrim',
+    );
+    if (data != null && data['success'] == true && data['package'] is Map) {
+      return _normalizePackageForUi(
+        Map<String, dynamic>.from(data['package'] as Map),
+      );
     }
     return null;
   }
 
-  /// Create New Package (Agent Portal: POST /api/packages or create_package.php)
+  // --------------------------------------------------------------------------
+  // 8. HYBRID WISHLIST (Guest SharedPreferences <-> MySQL `saved_packages`)
+  // --------------------------------------------------------------------------
+
+  static Future<List<int>> getLocalWishlistIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_localWishlistKey) ?? [];
+    return raw.map((e) => int.tryParse(e) ?? 0).where((id) => id > 0).toList();
+  }
+
+  static Future<void> _saveLocalWishlistIds(List<int> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      _localWishlistKey,
+      ids.toSet().map((e) => e.toString()).toList(),
+    );
+  }
+
+  static Future<List<int>> syncGuestWishlistToCloud() async {
+    final localIds = await getLocalWishlistIds();
+    final data = await _requestFlask(
+      'POST',
+      '/api/wishlist/sync',
+      payload: {'package_ids': localIds},
+      requiresAuth: true,
+      roleOverride: 'pilgrim',
+    );
+    if (data != null && data['success'] == true) {
+      final merged = List<int>.from(
+        (data['package_ids'] as List? ?? []).map((e) => int.tryParse('$e') ?? 0),
+      );
+      await _saveLocalWishlistIds(merged);
+      return merged;
+    }
+    return localIds;
+  }
+
+  static Future<bool> toggleWishlist(int packageId) async {
+    final localIds = await getLocalWishlistIds();
+    final currentlySaved = localIds.contains(packageId);
+
+    if (await isLoggedIn(role: 'pilgrim')) {
+      final data = await _requestFlask(
+        'POST',
+        '/api/wishlist/toggle',
+        payload: {'package_id': packageId},
+        requiresAuth: true,
+        roleOverride: 'pilgrim',
+      );
+      if (data != null && data['success'] == true) {
+        final nowWishlisted = data['is_wishlisted'] == true;
+        if (nowWishlisted) {
+          localIds.add(packageId);
+        } else {
+          localIds.remove(packageId);
+        }
+        await _saveLocalWishlistIds(localIds);
+        return nowWishlisted;
+      }
+    }
+
+    if (currentlySaved) {
+      localIds.remove(packageId);
+    } else {
+      localIds.add(packageId);
+    }
+    await _saveLocalWishlistIds(localIds);
+    return !currentlySaved;
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchWishlistPackages() async {
+    if (await isLoggedIn(role: 'pilgrim')) {
+      final data = await _requestFlask(
+        'GET',
+        '/api/wishlist',
+        requiresAuth: true,
+        roleOverride: 'pilgrim',
+      );
+      if (data != null && data['success'] == true) {
+        return List<Map<String, dynamic>>.from(
+          (data['wishlist'] as List? ?? []).map(
+                  (item) => _normalizePackageForUi(Map<String, dynamic>.from(item))),
+        );
+      }
+    }
+
+    final localIds = await getLocalWishlistIds();
+    if (localIds.isEmpty) return [];
+    final all = await fetchPackages();
+    return all
+        .map((e) => Map<String, dynamic>.from(e))
+        .where((pkg) => localIds.contains(pkg['package_id'] ?? pkg['id']))
+        .toList();
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. PILGRIM ENQUIRIES & BOOKINGS LIFECYCLE TAB (`/api/enquiries` & `/api/pilgrim/my-journeys`)
+  // --------------------------------------------------------------------------
+
+  /// Sends full enquiry details (name, 10-digit mobile, city, seats, message/travelMonth)
+  /// without wiping the Agent token if tested while role-switched or as a Guest!
+  static Future<bool> createEnquiry({
+    required int packageId,
+    int agencyId = 1,
+    required String pilgrimName,
+    required String mobile,
+    String? email,
+    String? city,
+    String? travelMonth,
+    int pilgrimsCount = 2,
+    String? message,
+  }) async {
+    final digitsOnly = mobile.replaceAll(RegExp(r'[^0-9]'), '');
+    final mobile10 = digitsOnly.length >= 10
+        ? digitsOnly.substring(digitsOnly.length - 10)
+        : digitsOnly;
+
+    final notesParts = <String>[
+      if (travelMonth != null && travelMonth.trim().isNotEmpty)
+        'Travel: ${travelMonth.trim()}',
+      if (message != null && message.trim().isNotEmpty) message.trim(),
+    ];
+    final combinedNotes = notesParts.join(' • ');
+
+    final data = await _requestFlask(
+      'POST',
+      '/api/enquiries',
+      payload: {
+        'package_id': packageId,
+        'agent_id': agencyId,
+        'user_name': pilgrimName.trim(),
+        'pilgrim_name': pilgrimName.trim(),
+        'mobile': mobile10,
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        if (city != null && city.trim().isNotEmpty)
+          'city': LocationUtils.normalizeCityName(city.trim()),
+        'seats_interested': pilgrimsCount,
+        if (combinedNotes.isNotEmpty) 'message': combinedNotes,
+        if (combinedNotes.isNotEmpty) 'agent_notes': combinedNotes,
+      },
+      // Attaches Pilgrim JWT if logged in as Pilgrim, while keeping `requiresAuth: false`
+      // so Guest / Role-Switched testing never triggers a 401 token wipe!
+      requiresAuth: false,
+      roleOverride: 'pilgrim',
+    );
+    return data != null && data['success'] == true;
+  }
+
+  /// Powers Pilgrim `BookingsScreen` lifecycle counters & unified Enquiry -> Lead -> Booking cards
+  static Future<Map<String, dynamic>> fetchPilgrimJourneys() async {
+    final data = await _requestFlask(
+      'GET',
+      '/api/pilgrim/my-journeys',
+      requiresAuth: true,
+      roleOverride: 'pilgrim',
+    );
+    if (data != null && data['success'] == true) {
+      return data;
+    }
+    return {
+      'success': false,
+      'counters': {
+        'total': 0,
+        'in_progress': 0,
+        'completed': 0,
+        'cancelled': 0,
+      },
+      'journeys': <dynamic>[],
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. AGENT 3-STEP KYC, PROFILE UPDATE REQUEST & HOTEL AUTOCOMPLETE
+  // --------------------------------------------------------------------------
+
+  static Future<Map<String, dynamic>?> fetchAgentProfile() async {
+    final data = await _requestFlask(
+      'GET',
+      '/api/agent/me',
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    if (data != null && data['success'] == true) {
+      final agency = Map<String, dynamic>.from(data['agency'] as Map);
+      isSubscriptionLocked = !(agency['can_create_or_edit_packages'] == true);
+      return agency;
+    }
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> requestAgentProfileUpdate(
+      String note) async {
+    return _requestFlask(
+      'POST',
+      '/api/agent/request-profile-update',
+      payload: {
+        'note': note.trim().isNotEmpty
+            ? note.trim()
+            : 'Agency requested KYC / business profile update.',
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+  }
+
+  static Future<bool> saveAgentKycStep1({
+    required String agencyName,
+    required String ownerName,
+    String? whatsappNumber,
+    String? email,
+  }) async {
+    final res = await _requestFlask(
+      'POST',
+      '/api/agent/kyc/save-step',
+      payload: {
+        'step': 1,
+        'agency_name': agencyName.trim(),
+        'owner_name': ownerName.trim(),
+        'whatsapp_number': whatsappNumber?.trim(),
+        'email': email?.trim(),
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    return res != null && res['success'] == true;
+  }
+
+  static Future<bool> saveAgentKycStep2({
+    required String officeAddress,
+    required String city,
+    String? district,
+    required String state,
+    String? pincode,
+    double? latitude,
+    double? longitude,
+    String? gstinNumber,
+  }) async {
+    final res = await _requestFlask(
+      'POST',
+      '/api/agent/kyc/save-step',
+      payload: {
+        'step': 2,
+        'office_address': officeAddress.trim(),
+        'city': LocationUtils.normalizeCityName(city.trim()),
+        'district': (district ?? city).trim(),
+        'state': state.trim(),
+        'pincode': pincode?.trim(),
+        'latitude': latitude,
+        'longitude': longitude,
+        'gstin_number': gstinNumber?.trim(),
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    return res != null && res['success'] == true;
+  }
+
+  /// Uploads KYC Step 3 documents & up to 100MB Office Verification Video
+  static Future<Map<String, dynamic>?> uploadAgentKycMedia({
+    File? ownerPhoto,
+    File? agencyLogo,
+    File? gstCert,
+    File? legalDoc,
+    File? officeVideo,
+    bool submitForReview = false,
+  }) async {
+    try {
+      final token = await getToken(forRole: 'agent');
+      final req = http.MultipartRequest(
+        'POST',
+        Uri.parse('$activeBaseUrl/api/agent/kyc/upload-media'),
+      );
+      if (token != null && token.isNotEmpty) {
+        req.headers['Authorization'] = 'Bearer $token';
+      }
+      req.fields['submit_for_review'] = submitForReview ? '1' : '0';
+
+      Future<void> attach(String key, File? f) async {
+        if (f != null && await f.exists()) {
+          req.files.add(await http.MultipartFile.fromPath(key, f.path));
+        }
+      }
+
+      await attach('owner_photo', ownerPhoto);
+      await attach('agency_logo', agencyLogo);
+      await attach('gst_cert', gstCert);
+      await attach('legal_doc', legalDoc);
+      await attach('office_video', officeVideo);
+
+      final streamed = await req.send().timeout(const Duration(minutes: 3));
+      final res = await http.Response.fromStream(streamed);
+      final decoded = json.decode(res.body) as Map<String, dynamic>;
+      if (res.statusCode != 200 && res.statusCode != 201) {
+        lastError = (decoded['message'] ?? 'KYC upload failed').toString();
+      }
+      return decoded;
+    } catch (e) {
+      lastError = 'KYC media upload error: $e';
+      return null;
+    }
+  }
+
+  /// Queries imported `makkah_hotels` & `madinah_hotels` via `/api/agent/hotels/autocomplete`
+  static Future<List<Map<String, dynamic>>> searchHotels({
+    required String city,
+    String search = '',
+  }) async {
+    final cityParam = city.toLowerCase().trim();
+    final qParam = Uri.encodeComponent(search.trim());
+    final flaskData = await _requestFlask(
+      'GET',
+      '/api/agent/hotels/autocomplete?city=$cityParam&q=$qParam',
+      roleOverride: 'agent',
+    );
+
+    if (flaskData != null && flaskData['success'] == true) {
+      final list = flaskData['hotels'] as List<dynamic>? ?? [];
+      return list.map((e) {
+        final m = Map<String, dynamic>.from(e);
+        final meters = int.tryParse('${m['distance_meters'] ?? 250}') ?? 250;
+        final label =
+        (m['walking_distance_label'] ?? '${meters}m to Haram').toString();
+        return {
+          'id': m['id'],
+          'hotel_name': m['hotel_name'],
+          'name': m['hotel_name'],
+          'distance_meters': meters,
+          'walking_distance': label,
+          'distance': label,
+        };
+      }).toList();
+    }
+    return [];
+  }
+
+  // --------------------------------------------------------------------------
+  // 11. AGENT PACKAGE CRUD & 3-STAGE CRM (Enquiries -> Leads -> Bookings)
+  // --------------------------------------------------------------------------
+
+  static Future<List<Map<String, dynamic>>> fetchAgentOwnPackages() async {
+    final data = await _requestFlask(
+      'GET',
+      '/api/agent/packages',
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    if (data != null && data['success'] == true) {
+      return List<Map<String, dynamic>>.from(
+        (data['packages'] as List? ?? [])
+            .map((p) => _normalizePackageForUi(Map<String, dynamic>.from(p))),
+      );
+    }
+    return [];
+  }
+
   static Future<bool> createPackage({
     int agencyId = 1,
     String? agencyName,
@@ -669,87 +1254,246 @@ Error: $error
     required String mealsPlan,
     required String coverImageUrl,
     String? promoVideoUrl,
+    String? deptDate,
+    List<String>? ziyaratPlaces,
+    String status = 'Published',
   }) async {
+    int extractMeters(String raw) {
+      final match = RegExp(r'(\d+)').firstMatch(raw);
+      return match != null ? (int.tryParse(match.group(1)!) ?? 300) : 300;
+    }
+
+    final starInt = int.tryParse(
+        RegExp(r'(\d+)').firstMatch(hotelRatingStars)?.group(1) ?? '3') ??
+        3;
+
+    final hotelsPayload = <Map<String, dynamic>>[
+    if (makkahHotel.trim().isNotEmpty)
+    {
+    'city': 'Makkah',
+    'hotel_name': makkahHotel.trim(),
+    'star_rating': starInt,
+    'nights': int.tryParse(makkahNights) ?? 7,
+    'walking_distance': makkahDistance,
+    'distance_meters': extractMeters(makkahDistance),
+    },
+    if (madinahHotel.trim().isNotEmpty)
+    {
+    'city': 'Madinah',
+    'hotel_name': madinahHotel.trim(),
+    'star_rating': starInt,
+    'nights': int.tryParse(madinahNights) ?? 7,
+    'walking_distance': madinahDistance,
+    'distance_meters': extractMeters(madinahDistance),
+    },
+    if (najafHotel != null && najafHotel.trim().isNotEmpty)
+    {
+    'city': 'Najaf',
+    'hotel_name': najafHotel.trim(),
+    'star_rating': starInt,
+    'nights': int.tryParse(najafNights ?? '3') ?? 3,
+    'walking_distance': najafDistance ?? '200m to Shrine',
+    'distance_meters': extractMeters(najafDistance ?? '200'),
+    },
+    ];
+
     final payload = {
-      'agency_id': agencyId,
-      if (agencyName != null && agencyName.isNotEmpty)
-        'agency_name': agencyName,
-      'title': title.trim(),
-      'category': category,
-      'destination_type': destinationType,
-      'badge_text': badgeText,
-      'departure_city': departureCity,
-      'departure_state': departureState,
-      'price': price,
-      'available_seats': availableSeats,
-      'total_seats': totalSeats,
-      'duration_days': durationDays,
-      'validity_expiry_date': validityExpiryDate,
-      'hotel_rating_stars': hotelRatingStars,
-      'makkah_hotel': makkahHotel,
-      'makkah_distance': makkahDistance,
-      'makkah_nights': makkahNights,
-      'madinah_hotel': madinahHotel,
-      'madinah_distance': madinahDistance,
-      'madinah_nights': madinahNights,
-      'najaf_hotel': najafHotel ?? '',
-      'najaf_distance': najafDistance ?? '',
-      'najaf_nights': najafNights ?? '',
-      'transport_type': transportType,
-      'meals_plan': mealsPlan,
-      'cover_image_url': coverImageUrl,
-      'promo_video_url': promoVideoUrl ?? '',
-      'status': 'Active',
+    'pkg_name': title.trim(),
+    'pilgrimage_type':
+    destinationType.trim().isEmpty ? 'Umrah' : destinationType.trim(),
+    'pkg_cat': category.trim().isEmpty ? 'Economy' : category.trim(),
+    'dept_city': LocationUtils.normalizeCityName(departureCity),
+    'dept_state': departureState,
+    'dept_date': deptDate ?? validityExpiryDate,
+    'last_booking_date': validityExpiryDate,
+    'trip_duration': durationDays,
+    'package_price': price,
+    'total_seats': totalSeats,
+    'status': status,
+    'hotels': hotelsPayload,
+    'itinerary': {
+    'transport': transportType
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList(),
+    'meals': mealsPlan
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList(),
+    'ziyarat_places':
+    ziyaratPlaces ?? ['Jabal al-Nour', 'Masjid Quba', 'Mount Uhud'],
+    },
     };
 
-    final flaskRes = await _requestFlask('POST', '/api/packages', payload: payload, requiresAuth: true);
-    if (flaskRes != null && (flaskRes['success'] == true || flaskRes['status'] == 'success')) {
-      return true;
-    }
-
-    final phpRes = await _postWithFallback('create_package.php', payload);
-    if (phpRes != null && phpRes.statusCode == 200) {
-      try {
-        final data = json.decode(phpRes.body);
-        return data['status'] == 'success' || data['success'] == true;
-      } catch (_) {}
-    }
-
-    return false;
-  }
-
-  /// Delete a package
-  static Future<bool> deletePackage(int packageId) async {
-    final data = await _requestFlask(
-      'DELETE',
-      '/api/packages/$packageId',
-      requiresAuth: true,
+    final res = await _requestFlask(
+    'POST',
+    '/api/agent/packages',
+    payload: payload,
+    requiresAuth: true,
+    roleOverride: 'agent',
     );
-    return data != null && data['success'] == true;
+    return res != null && res['success'] == true;
   }
 
-  // --------------------------------------------------------------------------
-  // 6. BOOKINGS CRUD (`/api/bookings/...`)
-  // --------------------------------------------------------------------------
+  static Future<bool> updateAgentPackage(
+      int packageId,
+      Map<String, dynamic> updates,
+      ) async {
+    final res = await _requestFlask(
+      'PUT',
+      '/api/agent/packages/$packageId',
+      payload: updates,
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    return res != null && res['success'] == true;
+  }
 
+  static Future<bool> deletePackage(int packageId) =>
+      updateAgentPackage(packageId, {'status': 'Unpublished'});
+
+  /// Agent Enquiries (`GET /api/agent/enquiries`)
+  static Future<List<dynamic>> fetchEnquiries({
+    int? agencyId,
+    String? status,
+  }) async {
+    final qs = (status != null && status.isNotEmpty) ? '?status=$status' : '';
+    final data = await _requestFlask(
+      'GET',
+      '/api/agent/enquiries$qs',
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    if (data != null && data['success'] == true) {
+      return (data['enquiries'] as List<dynamic>?) ?? [];
+    }
+    return [];
+  }
+
+  static Future<bool> updateEnquiryStatus(
+      int enquiryId,
+      String substateOrStatus, {
+        String? callScheduledOn,
+        String? agentNotes,
+      }) async {
+    final isTopStatus =
+        substateOrStatus == 'Active' || substateOrStatus == 'Closed';
+    final res = await _requestFlask(
+      'PUT',
+      '/api/agent/enquiries/$enquiryId',
+      payload: {
+        if (isTopStatus)
+          'status': substateOrStatus
+        else
+          'substate': substateOrStatus,
+        if (callScheduledOn != null) 'call_scheduled_on': callScheduledOn,
+        if (agentNotes != null) 'agent_notes': agentNotes,
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    return res != null && res['success'] == true;
+  }
+
+  static Future<bool> deleteEnquiry(int enquiryId) =>
+      updateEnquiryStatus(enquiryId, 'Not_Interested');
+
+  static Future<Map<String, dynamic>?> convertEnquiryToLead(
+      int enquiryId, {
+        int? seatsCount,
+        String roomSharing = 'Quad Sharing',
+        String? remarks,
+      }) async {
+    return _requestFlask(
+      'POST',
+      '/api/agent/enquiries/$enquiryId/convert-to-lead',
+      payload: {
+        if (seatsCount != null) 'seats_count': seatsCount,
+        'room_sharing': roomSharing,
+        if (remarks != null) 'remarks': remarks,
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+  }
+
+  /// Agent Leads (`GET /api/agent/leads`)
+  static Future<List<Map<String, dynamic>>> fetchAgentLeads() async {
+    final data = await _requestFlask(
+      'GET',
+      '/api/agent/leads',
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    if (data != null && data['success'] == true) {
+      return List<Map<String, dynamic>>.from(
+        (data['leads'] as List? ?? []).map((l) => Map<String, dynamic>.from(l)),
+      );
+    }
+    return [];
+  }
+
+  static Future<bool> updateLeadBadges({
+    required int leadId,
+    String? documentStatus,
+    String? paymentStatus,
+    String? leadStatus,
+    int? seatsCount,
+    String? roomSharing,
+    String? remarks,
+  }) async {
+    final res = await _requestFlask(
+      'PUT',
+      '/api/agent/leads/$leadId',
+      payload: {
+        if (documentStatus != null) 'document_status': documentStatus,
+        if (paymentStatus != null) 'payment_status': paymentStatus,
+        if (leadStatus != null) 'lead_status': leadStatus,
+        if (seatsCount != null) 'seats_count': seatsCount,
+        if (roomSharing != null) 'room_sharing': roomSharing,
+        if (remarks != null) 'remarks': remarks,
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    return res != null && res['success'] == true;
+  }
+
+  static Future<Map<String, dynamic>?> confirmLeadToBooking(
+      int leadId, {
+        int? seatsBooked,
+      }) async {
+    return _requestFlask(
+      'POST',
+      '/api/agent/leads/$leadId/confirm-booking',
+      payload: {if (seatsBooked != null) 'seats_booked': seatsBooked},
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+  }
+
+  /// Agent Bookings & Offline Referral Booking
   static Future<List<dynamic>> fetchBookings({
     int? agencyId,
     String? mobile,
     String? bookingStatus,
   }) async {
-    final queryParams = <String, String>{
-      if (agencyId != null) 'agency_id': agencyId.toString(),
-      if (mobile != null && mobile.isNotEmpty) 'mobile': mobile,
-      if (bookingStatus != null && bookingStatus.isNotEmpty)
-        'booking_status': bookingStatus,
-    };
-    final qs = queryParams.isNotEmpty
-        ? '?${Uri(queryParameters: queryParams).query}'
-        : '';
-
-    final data = await _requestFlask('GET', '/api/bookings$qs');
+    final data = await _requestFlask(
+      'GET',
+      '/api/agent/bookings',
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
     if (data != null && data['success'] == true) {
-      return (data['bookings'] as List<dynamic>?) ?? [];
+      var list = (data['bookings'] as List<dynamic>?) ?? [];
+      if (bookingStatus != null && bookingStatus.isNotEmpty) {
+        list = list
+            .where((b) => (b['booking_status'] ?? '') == bookingStatus)
+            .toList();
+      }
+      return list;
     }
     return [];
   }
@@ -765,237 +1509,177 @@ Error: $error
     int adultsCount = 1,
     int childrenCount = 0,
   }) async {
-    final payload = {
-      'package_id': packageId,
-      'pilgrim_name': pilgrimName,
-      'mobile': mobile,
-      'email': email,
-      'departure_city': city ?? 'Mumbai',
-      'travel_date': travelDate ?? '2026-10-01',
-      'room_sharing': roomSharing ?? 'Quad Sharing (4 Pilgrims / Room)',
-      'adults_count': adultsCount,
-      'children_count': childrenCount,
-    };
-
-    final flaskData =
-    await _requestFlask('POST', '/api/bookings', payload: payload);
-    if (flaskData != null && flaskData['success'] == true) {
-      return true;
+    if (activeRole == 'agent') {
+      final res = await _requestFlask(
+        'POST',
+        '/api/agent/bookings/referral',
+        payload: {
+          'package_id': packageId,
+          'pilgrim_name': pilgrimName.trim(),
+          'mobile': mobile.trim(),
+          'seats_booked': adultsCount,
+        },
+        requiresAuth: true,
+        roleOverride: 'agent',
+      );
+      return res != null && res['success'] == true;
     }
 
-    if (lastError.startsWith('Cannot reach')) {
-      final response = await _postWithFallback('create_booking.php', payload);
-      if (response != null && response.statusCode == 200) {
-        final data = json.decode(response.body);
-        return data['status'] == 'success';
-      }
-    }
-    return false;
+    return createEnquiry(
+      packageId: packageId,
+      pilgrimName: pilgrimName,
+      mobile: mobile,
+      city: city,
+      pilgrimsCount: adultsCount,
+    );
   }
 
   static Future<bool> updateBookingStatus(int bookingId, String status) async {
-    final data = await _requestFlask(
+    final res = await _requestFlask(
       'PUT',
-      '/api/bookings/$bookingId',
+      '/api/agent/bookings/$bookingId/status',
       payload: {'booking_status': status},
       requiresAuth: true,
+      roleOverride: 'agent',
     );
-    return data != null && data['success'] == true;
+    return res != null && res['success'] == true;
   }
 
-  static Future<bool> deleteBooking(int bookingId) async {
-    final data = await _requestFlask(
-      'DELETE',
-      '/api/bookings/$bookingId',
-      requiresAuth: true,
-    );
-    return data != null && data['success'] == true;
-  }
+  static Future<bool> deleteBooking(int bookingId) =>
+      updateBookingStatus(bookingId, 'Cancelled');
 
   // --------------------------------------------------------------------------
-  // 7. ENQUIRIES / LEADS CRUD (`/api/enquiries/...`)
+  // 12. AGENT DASHBOARD, DAILY FUNNEL ANALYTICS & RAZORPAY SUBSCRIPTIONS
   // --------------------------------------------------------------------------
 
-  static Future<List<dynamic>> fetchEnquiries({
-    int? agencyId,
-    String? status,
+  static Future<Map<String, dynamic>?> fetchAgentAnalytics({
+    int days = 30,
+    int? packageId,
   }) async {
-    final queryParams = <String, String>{
-      if (agencyId != null) 'agency_id': agencyId.toString(),
-      if (status != null && status.isNotEmpty) 'status': status,
-    };
-    final qs = queryParams.isNotEmpty
-        ? '?${Uri(queryParameters: queryParams).query}'
-        : '';
-
-    final data = await _requestFlask('GET', '/api/enquiries$qs');
-    if (data != null && data['success'] == true) {
-      return (data['enquiries'] as List<dynamic>?) ?? [];
-    }
-    return [];
-  }
-
-  static Future<bool> createEnquiry({
-    required int packageId,
-    int agencyId = 1,
-    required String pilgrimName,
-    required String mobile,
-    String? email,
-    String? city,
-    String? travelMonth,
-    int pilgrimsCount = 2,
-    String? message,
-  }) async {
-    final payload = {
-      'package_id': packageId,
-      'agency_id': agencyId,
-      'pilgrim_name': pilgrimName,
-      'mobile': mobile,
-      'email': email,
-      'departure_city': city ?? 'Mumbai',
-      'travel_month': travelMonth ?? 'October 2026',
-      'pilgrims_count': pilgrimsCount,
-      'message': message ?? 'Request Enquiry',
-    };
-
-    final flaskData =
-    await _requestFlask('POST', '/api/enquiries', payload: payload);
-    if (flaskData != null && flaskData['success'] == true) {
-      return true;
-    }
-
-    if (lastError.startsWith('Cannot reach')) {
-      final response = await _postWithFallback('create_enquiry.php', payload);
-      if (response != null && response.statusCode == 200) {
-        final data = json.decode(response.body);
-        return data['status'] == 'success';
-      }
-    }
-    return false;
-  }
-
-  static Future<bool> updateEnquiryStatus(int enquiryId, String status) async {
-    final data = await _requestFlask(
-      'PUT',
-      '/api/enquiries/$enquiryId',
-      payload: {'status': status},
+    final pkgParam = packageId != null ? '&package_id=$packageId' : '';
+    return _requestFlask(
+      'GET',
+      '/api/agent/analytics?days=$days$pkgParam',
       requiresAuth: true,
+      roleOverride: 'agent',
     );
-    return data != null && data['success'] == true;
   }
 
-  static Future<bool> deleteEnquiry(int enquiryId) async {
-    final data = await _requestFlask(
-      'DELETE',
-      '/api/enquiries/$enquiryId',
-      requiresAuth: true,
-    );
-    return data != null && data['success'] == true;
-  }
-
-  // --------------------------------------------------------------------------
-  // 8. AGENCIES & AGENT DASHBOARD (`/api/agencies` & `/api/dashboard`)
-  // --------------------------------------------------------------------------
-
-  static Future<List<dynamic>> fetchAgencies() async {
-    final data = await _requestFlask('GET', '/api/agencies');
-    if (data != null && data['success'] == true) {
-      return (data['agencies'] as List<dynamic>?) ?? [];
-    }
-    return [];
-  }
-
+  /// Uses fast `/api/agent/dashboard` summary first, falling back to multi-endpoint aggregation if needed
   static Future<Map<String, dynamic>?> fetchAgentDashboardData({
     int agencyId = 1,
   }) async {
-    final flaskData = await _requestFlask('GET', '/api/dashboard/$agencyId');
-    if (flaskData != null && flaskData['success'] == true) {
-      return flaskData;
+    final fastDash = await _requestFlask(
+      'GET',
+      '/api/agent/dashboard',
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    if (fastDash != null && fastDash['success'] == true) {
+      final agency = fastDash['agency'] as Map<String, dynamic>?;
+      if (agency != null) {
+        isSubscriptionLocked = !(agency['can_create_or_edit_packages'] == true);
+      }
+      return fastDash;
     }
 
-    // Legacy PHP fallback
-    final response =
-    await _getWithFallback('get_agent_dashboard.php?agency_id=$agencyId');
-    if (response != null && response.statusCode == 200) {
-      final data = json.decode(response.body);
-      if (data['status'] == 'success') return data;
-    }
-    return null;
+    final results = await Future.wait([
+      fetchAgentProfile(),
+      fetchAgentOwnPackages(),
+      fetchEnquiries(),
+      fetchAgentLeads(),
+      fetchBookings(),
+      fetchAgentAnalytics(days: 30),
+    ]);
+
+    final agency = results[0] as Map<String, dynamic>?;
+    final pkgs = results[1] as List<Map<String, dynamic>>;
+    final enqs = results[2] as List<dynamic>;
+    final leads = results[3] as List<Map<String, dynamic>>;
+    final bkgs = results[4] as List<dynamic>;
+    final analytics = results[5] as Map<String, dynamic>?;
+
+    if (agency == null && analytics == null) return null;
+
+    return {
+    'success': true,
+    'agency': agency,
+    'is_subscription_locked': isSubscriptionLocked,
+    'stats': {
+    'total_packages': pkgs.length,
+    'active_packages': pkgs.where((p) => p['status'] == 'Published').length,
+    'draft_packages': pkgs.where((p) => p['status'] == 'Draft').length,
+    'total_enquiries': enqs.length,
+    'active_enquiries': enqs.where((e) => e['status'] == 'Active').length,
+    'total_leads': leads.length,
+    'total_bookings': bkgs.length,
+    },
+    'analytics': analytics,
+    };
   }
+
+  static Future<List<dynamic>> fetchAgencies() async => [];
 
   static Future<void> trackStatePackageView({
     required int agencyId,
     required String stateName,
-  }) async {
-    await _requestFlask(
+  }) async {}
+
+  /// Monthly Subscription Plans & 3-Stage Razorpay Order/Verify
+  static Future<List<Map<String, dynamic>>> fetchSubscriptionPlans() async {
+    final res = await _requestFlask('GET', '/api/subscriptions/plans');
+    if (res != null && res['success'] == true) {
+      return List<Map<String, dynamic>>.from(
+        (res['plans'] as List? ?? []).map((p) => Map<String, dynamic>.from(p)),
+      );
+    }
+    return [];
+  }
+
+  static Future<Map<String, dynamic>?> createSubscriptionOrder(
+      int planId) async {
+    return _requestFlask(
       'POST',
-      '/api/dashboard/$agencyId/track-view',
-      payload: {'state_name': stateName},
+      '/api/subscriptions/create-order',
+      payload: {'plan_id': planId},
+      requiresAuth: true,
+      roleOverride: 'agent',
     );
   }
 
-  // --------------------------------------------------------------------------
-  // 9. LEGACY PHP MYSQL FALLBACK HELPERS (Port 8080)
-  // --------------------------------------------------------------------------
-
-  static Future<http.Response?> _postWithFallback(
-      String endpoint, Map<String, dynamic> body) async {
-    final payload = json.encode(body);
-    final headers = {'Content-Type': 'application/json'};
-
-    for (final url in candidatePhpHosts) {
-      try {
-        final response = await http
-            .post(Uri.parse('$url/$endpoint'), headers: headers, body: payload)
-            .timeout(const Duration(seconds: 2));
-        if (response.statusCode == 200) return response;
-      } catch (_) {}
-    }
-    return null;
-  }
-
-  static Future<http.Response?> _getWithFallback(String endpoint) async {
-    for (final url in candidatePhpHosts) {
-      try {
-        final response = await http
-            .get(Uri.parse('$url/$endpoint'))
-            .timeout(const Duration(seconds: 2));
-        if (response.statusCode == 200) return response;
-      } catch (_) {}
-    }
-    return null;
-  }
-
-  static Future<bool> checkDbConnection() async {
-    if (await checkHealth()) return true;
-    final response = await _getWithFallback('db_connect.php');
-    if (response != null && response.statusCode == 200) {
-      return response.body.contains('success') ||
-          response.body.contains('DB connected');
-    }
-    return false;
-  }
-
-  static Future<Map<String, dynamic>?> loginUser({
-    required String mobileOrEmail,
-    required String password,
-    required String userRole,
+  static Future<Map<String, dynamic>?> verifySubscriptionPayment({
+    required String razorpayOrderId,
+    String razorpayPaymentId = '',
+    String razorpaySignature = '',
   }) async {
-    try {
-      final response = await _postWithFallback('login.php', {
-        'mobile_or_email': mobileOrEmail,
-        'password': password,
-        'user_role': userRole,
-      });
-
-      if (response != null && response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['status'] == 'success') return data['user'];
-        lastError = data['message'] ?? 'Authentication failed';
-      }
-    } catch (e) {
-      lastError = 'Login API error: $e';
+    final res = await _requestFlask(
+      'POST',
+      '/api/subscriptions/verify-payment',
+      payload: {
+        'razorpay_order_id': razorpayOrderId,
+        'razorpay_payment_id': razorpayPaymentId,
+        'razorpay_signature': razorpaySignature,
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    if (res != null && res['success'] == true) {
+      isSubscriptionLocked = false;
     }
-    return null;
+    return res;
+  }
+
+  static Future<bool> submitOfflineSubscriptionUtr({
+    required int planId,
+    required String transactionRef,
+  }) async {
+    final res = await _requestFlask(
+      'POST',
+      '/api/subscriptions/offline-request',
+      payload: {'plan_id': planId, 'transaction_ref': transactionRef.trim()},
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    return res != null && res['success'] == true;
   }
 }

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class AgentBookingsScreen extends StatefulWidget {
-  final Map<String, dynamic>? userData;
+  final JsonMap? userData;
 
   const AgentBookingsScreen({
     super.key,
@@ -19,10 +22,12 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
   bool _isLoading = true;
   final TextEditingController _searchController = TextEditingController();
 
-  List<Map<String, dynamic>> _activePackages = [];
+  List<JsonMap> _activePackages = <JsonMap>[];
   String _selectedPackageTitle = 'All Packages';
+  String _selectedStatusFilter = 'All';
 
-  List<Map<String, dynamic>> _allBookings = [];
+  List<JsonMap> _allBookings = <JsonMap>[];
+  final Map<int, bool> _updatingBookingMap = <int, bool>{};
 
   @override
   void initState() {
@@ -36,167 +41,309 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
     super.dispose();
   }
 
+  String _normalizeWhatsAppDigits(String? rawMobile) {
+    final digitsOnly =
+    (rawMobile ?? '').replaceAll(RegExp(r'[^0-9]'), '').trim();
+    if (digitsOnly.isEmpty) return '';
+    if (digitsOnly.length == 10) return '91$digitsOnly';
+    if (digitsOnly.length == 11 && digitsOnly.startsWith('0')) {
+      return '91${digitsOnly.substring(1)}';
+    }
+    return digitsOnly;
+  }
+
+  String _formatCompactMobileNoSpaces(String? rawMobile) {
+    final waDigits = _normalizeWhatsAppDigits(rawMobile);
+    return waDigits.isEmpty ? '—' : '+$waDigits';
+  }
+
+  String _formatReadableDate(String? rawIso) {
+    if (rawIso == null || rawIso.trim().isEmpty || rawIso == 'null') {
+      return 'Upcoming';
+    }
+    final clean = rawIso.trim();
+    final parsed = DateTime.tryParse(
+        clean.length >= 10 ? clean.substring(0, 10) : clean);
+    if (parsed == null) return clean;
+
+    const List<String> months = <String>[
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    final dd = parsed.day.toString().padLeft(2, '0');
+    return '$dd ${months[parsed.month - 1]} ${parsed.year}';
+  }
+
+  JsonMap _normalizeBookingRow(JsonMap raw) {
+    final bid = int.tryParse('${raw['booking_id'] ?? raw['id'] ?? 0}') ?? 0;
+    final code =
+    (raw['booking_code'] ?? (bid > 0 ? 'BKG${10000 + bid}' : 'BKG'))
+        .toString();
+    final pilgrimName = (raw['pilgrim_name'] ?? 'Pilgrim').toString().trim();
+
+    final rawMobile = (raw['mobile'] ?? '').toString();
+    final whatsappDigits = _normalizeWhatsAppDigits(rawMobile);
+    final mobileNoSpace = _formatCompactMobileNoSpaces(rawMobile);
+
+    final pkgName =
+    (raw['pkg_name'] ?? raw['raw_package_name'] ?? 'Umrah Package')
+        .toString()
+        .trim();
+    final duration = int.tryParse('${raw['trip_duration'] ?? 0}') ?? 0;
+    final packageTitle = duration > 0 ? '$pkgName – $duration Days' : pkgName;
+
+    final seatsBooked = int.tryParse('${raw['seats_booked'] ?? 1}') ?? 1;
+    final pkgPrice = double.tryParse('${raw['package_price'] ?? 0}') ?? 0;
+    final city = (raw['city'] ?? raw['dept_city'] ?? 'Unspecified').toString();
+    final depDate = _formatReadableDate(
+        (raw['dept_date'] ?? raw['departure_date'])?.toString());
+    final status = (raw['booking_status'] ?? 'Confirmed').toString();
+    final source = (raw['booking_source'] ?? 'App').toString();
+
+    return <String, dynamic>{
+      ...raw,
+      'booking_id': bid,
+      'id': bid,
+      'booking_code': code,
+      'pilgrim_name': pilgrimName.isEmpty ? 'Pilgrim' : pilgrimName,
+      'whatsapp_digits': whatsappDigits,
+      'mobile': mobileNoSpace,
+      'raw_package_name': pkgName,
+      'package_title': packageTitle,
+      'seats_booked': seatsBooked,
+      'total_amount_est': pkgPrice > 0 ? (pkgPrice * seatsBooked) : 0.0,
+      'city_display': city,
+      'departure_date_display': depDate,
+      'booking_status': status,
+      'booking_source': source,
+    };
+  }
+
   Future<void> _loadDataFromDb() async {
     setState(() => _isLoading = true);
-    final agencyId =
-        int.tryParse(widget.userData?['agency_id']?.toString() ?? '1') ?? 1;
 
     try {
-      // 1. Fetch Active Packages for Agency
-      final pkgs = await ApiService.fetchPackages(agencyId: agencyId);
-      final activePkgs = pkgs
-          .where((p) => p is Map<String, dynamic>)
-          .cast<Map<String, dynamic>>()
-          .toList();
+      final rawPkgs = await ApiService.fetchAgentOwnPackages();
+      final rawBookings = await ApiService.fetchBookings();
 
-      // 2. Fetch Bookings for Agency
-      final rawBookings = await ApiService.fetchBookings(agencyId: agencyId);
-      final bookingsList = rawBookings
-          .where((b) => b is Map<String, dynamic>)
-          .cast<Map<String, dynamic>>()
-          .toList();
+      final List<JsonMap> activePkgs =
+      rawPkgs.map((p) => JsonMap.from(p)).toList();
+      final List<JsonMap> normalized = <JsonMap>[];
+      for (final b in rawBookings) {
+        if (b is Map) {
+          normalized.add(_normalizeBookingRow(JsonMap.from(b)));
+        }
+      }
 
-      final list = bookingsList.isNotEmpty
-          ? bookingsList
-          : [
-              {
-                'id': 1,
-                'booking_code': 'UGB-1001',
-                'pilgrim_name': 'Ahsan Ali',
-                'mobile': '+91 98765 43210',
-                'package_title': 'Economy – 12 Days',
-                'departure_city': 'Mumbai',
-                'departure_date': '29 Nov 2026',
-                'booking_status': 'Confirmed',
-              },
-              {
-                'id': 2,
-                'booking_code': 'UGB-1002',
-                'pilgrim_name': 'Suhail Farooq',
-                'mobile': '+91 91234 56789',
-                'package_title': 'Standard – 15 Days',
-                'departure_city': 'Bengaluru',
-                'departure_date': '28 Nov 2026',
-                'booking_status': 'Confirmed',
-              },
-              {
-                'id': 3,
-                'booking_code': 'UGB-1003',
-                'pilgrim_name': 'Mohammed Rizwan',
-                'mobile': '+91 99887 76655',
-                'package_title': 'Economy – 10 Days',
-                'departure_city': 'Hyderabad',
-                'departure_date': '05 Dec 2026',
-                'booking_status': 'Confirmed',
-              },
-            ];
-
+      if (!mounted) return;
       setState(() {
         _activePackages = activePkgs;
-        _allBookings = list;
+        _allBookings = normalized;
         _isLoading = false;
       });
     } catch (_) {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  List<Map<String, dynamic>> get _filteredBookings {
+  Future<void> _launchPhoneCall(
+      String whatsappDigits, String pilgrimName) async {
+    final cleanDigits = _normalizeWhatsAppDigits(whatsappDigits);
+    if (cleanDigits.isEmpty) return;
+
+    final dialNumber = '+$cleanDigits';
+    final uri = Uri.parse('tel:$dialNumber');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Dialing $pilgrimName ($dialNumber)...')),
+      );
+    }
+  }
+
+  Future<void> _launchWhatsAppChat(
+      String whatsappDigits,
+      String pilgrimName,
+      String bookingCode,
+      String pkgTitle,
+      ) async {
+    final cleanNoSpaceNumber = _normalizeWhatsAppDigits(whatsappDigits);
+    if (cleanNoSpaceNumber.isEmpty) return;
+
+    final greeting = Uri.encodeComponent(
+      'Assalamu Alaikum $pilgrimName, reaching out regarding your confirmed UmrahaGo booking $bookingCode for "$pkgTitle".',
+    );
+
+    final nativeWaUri = Uri.parse(
+      'whatsapp://send?phone=$cleanNoSpaceNumber&text=$greeting',
+    );
+    if (await canLaunchUrl(nativeWaUri)) {
+      await launchUrl(nativeWaUri, mode: LaunchMode.externalApplication);
+      return;
+    }
+
+    final webWaUri = Uri.parse(
+      'https://wa.me/$cleanNoSpaceNumber?text=$greeting',
+    );
+    await launchUrl(webWaUri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _changeBookingStatus(
+      JsonMap booking,
+      String nextStatus,
+      ) async {
+    final bid = booking['booking_id'] as int;
+    final currentStatus = booking['booking_status'].toString();
+    if (bid <= 0 || nextStatus == currentStatus) return;
+
+    if (nextStatus == 'Cancelled') {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Text(
+            'Cancel ${booking['booking_code']}?',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF991B1B),
+            ),
+          ),
+          content: Text(
+            'Cancelling this booking restores ${booking['seats_booked']} seat(s) back to "${booking['raw_package_name']}".',
+            style: const TextStyle(fontSize: 12.5, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep Booking'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Confirm Cancel'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true) return;
+    }
+
+    setState(() => _updatingBookingMap[bid] = true);
+    final ok = await ApiService.updateBookingStatus(bid, nextStatus);
+    if (!mounted) return;
+    setState(() => _updatingBookingMap[bid] = false);
+
+    if (ok) {
+      await _loadDataFromDb();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          content:
+          Text('${booking['booking_code']} updated to "$nextStatus".'),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(ApiService.lastError.isNotEmpty
+              ? ApiService.lastError
+              : 'Could not update booking status.'),
+        ),
+      );
+    }
+  }
+
+  List<JsonMap> get _filteredBookings {
     var list = _allBookings;
 
     if (_selectedPackageTitle != 'All Packages') {
       list = list.where((b) {
-        final pkgTitle = (b['package_title'] ?? '').toString();
-        return pkgTitle.contains(_selectedPackageTitle) ||
-            _selectedPackageTitle.contains(pkgTitle);
+        final rawPkg = (b['raw_package_name'] ?? '').toString().toLowerCase();
+        return rawPkg == _selectedPackageTitle.toLowerCase() ||
+            rawPkg.contains(_selectedPackageTitle.toLowerCase());
       }).toList();
     }
 
+    if (_selectedStatusFilter != 'All') {
+      list = list
+          .where((b) =>
+      (b['booking_status'] ?? '').toString().toLowerCase() ==
+          _selectedStatusFilter.toLowerCase())
+          .toList();
+    }
+
     final query = _searchController.text.trim().toLowerCase();
+    final queryDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
     if (query.isNotEmpty) {
       list = list.where((b) {
         final name = (b['pilgrim_name'] ?? '').toString().toLowerCase();
         final code = (b['booking_code'] ?? '').toString().toLowerCase();
-        final phone = (b['mobile'] ?? '').toString().toLowerCase();
-        final city = (b['departure_city'] ?? '').toString().toLowerCase();
+        final digits = (b['whatsapp_digits'] ?? '').toString();
+        final city = (b['city_display'] ?? '').toString().toLowerCase();
         return name.contains(query) ||
             code.contains(query) ||
-            phone.contains(query) ||
-            city.contains(query);
+            city.contains(query) ||
+            (queryDigits.isNotEmpty && digits.contains(queryDigits));
       }).toList();
     }
 
     return list;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFFAF7F2), // Warm Creamy Ivory
-      body: SafeArea(
+  void _openStatusFilterSheet() {
+    const List<String> statuses = <String>[
+      'All',
+      'Confirmed',
+      'Completed',
+      'Cancelled',
+    ];
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Top Header: Back Arrow, Bookings (count), Notification Bell
-            _buildTopHeader(),
-
-            // Main Body Content
-            Expanded(
-              child: _isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: AppColors.primary),
-                    )
-                  : SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // 1. Package Filter & Search Row
-                          _buildFilterAndSearchRow(),
-
-                          const SizedBox(height: 16),
-
-                          // 2. Bookings Cards List
-                          if (_filteredBookings.isEmpty)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(24),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: const Color(0xFFE2E8F0)),
-                              ),
-                              child: Column(
-                                children: [
-                                  Icon(Icons.folder_off_outlined,
-                                      size: 42, color: Colors.grey.shade400),
-                                  const SizedBox(height: 10),
-                                  const Text(
-                                    'No Bookings Found',
-                                    style: TextStyle(
-                                      color: Color(0xFF334155),
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          else
-                            ListView.separated(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: _filteredBookings.length,
-                              separatorBuilder: (_, __) => const SizedBox(height: 14),
-                              itemBuilder: (context, index) {
-                                return _buildBookingCard(_filteredBookings[index]);
-                              },
-                            ),
-
-                          const SizedBox(height: 30),
-                        ],
-                      ),
-                    ),
+            const Text(
+              'Filter by Booking Status',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF064E3B),
+              ),
+            ),
+            const SizedBox(height: 10),
+            ...statuses.map(
+                  (st) => ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  _selectedStatusFilter == st
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  color: AppColors.primary,
+                ),
+                title: Text(
+                  st == 'All' ? 'All Bookings' : st,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                onTap: () {
+                  setState(() => _selectedStatusFilter = st);
+                  Navigator.pop(ctx);
+                },
+              ),
             ),
           ],
         ),
@@ -204,8 +351,103 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
     );
   }
 
-  // Top Header Widget: Back Arrow + Bookings (32) + Notification Bell
-  Widget _buildTopHeader() {
+  @override
+  Widget build(BuildContext context) {
+    final confirmedCount =
+        _allBookings.where((b) => b['booking_status'] == 'Confirmed').length;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFFAF7F2),
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildTopHeader(confirmedCount),
+            Expanded(
+              child: _isLoading
+                  ? const Center(
+                child:
+                CircularProgressIndicator(color: AppColors.primary),
+              )
+                  : RefreshIndicator(
+                color: AppColors.primary,
+                onRefresh: _loadDataFromDb,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildFilterAndSearchRow(),
+                      const SizedBox(height: 16),
+
+                      if (_filteredBookings.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(26),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                                color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(Icons.folder_off_outlined,
+                                  size: 42, color: Colors.grey.shade400),
+                              const SizedBox(height: 10),
+                              Text(
+                                _allBookings.isEmpty
+                                    ? 'No Confirmed Bookings Yet'
+                                    : 'No Bookings Match Filter',
+                                style: const TextStyle(
+                                  color: Color(0xFF334155),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _allBookings.isEmpty
+                                    ? 'Confirm a Lead (Full Docs + Full Paid) or add a New Referral Booking from Dashboard.'
+                                    : 'Try resetting your package or status filter.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Color(0xFF64748B),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _filteredBookings.length,
+                          separatorBuilder: (_, __) =>
+                          const SizedBox(height: 14),
+                          itemBuilder: (context, index) {
+                            return _buildBookingCard(
+                                _filteredBookings[index]);
+                          },
+                        ),
+
+                      const SizedBox(height: 30),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopHeader(int confirmedCount) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: const Color(0xFFFAF7F2),
@@ -235,78 +477,82 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
               ),
             ],
           ),
-
-          // Notification Bell with Red Badge
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: const Icon(
-                  Icons.notifications_none_rounded,
-                  color: Color(0xFF064E3B),
-                  size: 22,
-                ),
-              ),
-              Positioned(
-                right: -2,
-                top: -2,
-                child: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFDC2626), // Red Badge
-                    shape: BoxShape.circle,
+          InkWell(
+            onTap: _loadDataFromDb,
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
-                  child: const Text(
-                    '2',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
+                  child: const Icon(
+                    Icons.notifications_none_rounded,
+                    color: Color(0xFF064E3B),
+                    size: 22,
+                  ),
+                ),
+                if (confirmedCount > 0)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF15803D),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        '$confirmedCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  // Package Filter & Search Bar Row
   Widget _buildFilterAndSearchRow() {
-    final dbPackageTitles = _activePackages
-        .map((p) => (p['title'] ?? '').toString().trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
+    final Set<String> titleSet = <String>{};
+    for (final p in _activePackages) {
+      final t = (p['pkg_name'] ?? p['title'] ?? '').toString().trim();
+      if (t.isNotEmpty) titleSet.add(t);
+    }
+    for (final b in _allBookings) {
+      final t = (b['raw_package_name'] ?? '').toString().trim();
+      if (t.isNotEmpty) titleSet.add(t);
+    }
 
-    final packageTitlesList = <String>[
+    final List<String> packageTitlesList = <String>[
       'All Packages',
-      if (dbPackageTitles.isEmpty) ...[
-        'Economy – 12 Days',
-        'Standard – 15 Days',
-      ],
-      ...dbPackageTitles,
-    ].toSet().toList();
+      ...titleSet,
+    ];
 
     return Column(
       children: [
         Row(
           children: [
-            // All Packages Dropdown
             Expanded(
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                padding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
+                  border:
+                  Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
@@ -350,36 +596,43 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                 ),
               ),
             ),
-
             const SizedBox(width: 8),
-
-            // Filter Icon Button Square
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
+            InkWell(
+              onTap: _openStatusFilterSheet,
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _selectedStatusFilter == 'All'
+                      ? Colors.white
+                      : const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _selectedStatusFilter == 'All'
+                        ? const Color(0xFFCBD5E1)
+                        : const Color(0xFF16A34A),
+                    width: 1.2,
+                  ),
+                ),
+                child: const Icon(Icons.filter_alt_outlined,
+                    color: Color(0xFF0F172A), size: 20),
               ),
-              child: const Icon(Icons.filter_alt_outlined,
-                  color: Color(0xFF0F172A), size: 20),
             ),
           ],
         ),
-
         const SizedBox(height: 10),
-
-        // Search Bar TextField
         TextField(
           controller: _searchController,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
-            hintText: 'Search by Name or Booking ID...',
+            hintText: 'Search by Name, Mobile, City or BKG ID...',
             hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-            prefixIcon: const Icon(Icons.search, color: Color(0xFF475569), size: 20),
+            prefixIcon:
+            const Icon(Icons.search, color: Color(0xFF475569), size: 20),
             filled: true,
             fillColor: Colors.white,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
@@ -394,15 +647,32 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
     );
   }
 
-  // Simplified Booking Card Component
-  Widget _buildBookingCard(Map<String, dynamic> booking) {
-    final bookingCode = booking['booking_code']?.toString() ?? 'UGB-1001';
-    final pilgrimName = booking['pilgrim_name']?.toString() ?? 'Ahsan Ali';
-    final mobile = booking['mobile']?.toString() ?? '+91 98765 43210';
-    final pkgTitle = booking['package_title']?.toString() ?? 'Economy – 12 Days';
-    final city = booking['departure_city']?.toString() ?? 'Mumbai';
-    final departureDate = booking['departure_date']?.toString() ?? '29 Nov 2026';
-    final overallStatus = booking['booking_status']?.toString() ?? 'Confirmed';
+  Widget _buildBookingCard(JsonMap booking) {
+    final bid = booking['booking_id'] as int;
+    final bookingCode = booking['booking_code'].toString();
+    final pilgrimName = booking['pilgrim_name'].toString();
+    final whatsappDigits = booking['whatsapp_digits'].toString();
+    final mobileDisplay = booking['mobile'].toString();
+    final pkgTitle = booking['package_title'].toString();
+    final city = booking['city_display'].toString();
+    final departureDate = booking['departure_date_display'].toString();
+    final seatsBooked = booking['seats_booked'] as int;
+    final source = booking['booking_source'].toString();
+    final overallStatus = booking['booking_status'].toString();
+    final isUpdating = _updatingBookingMap[bid] == true;
+
+    Color statusColor = const Color(0xFF15803D);
+    Color statusBg = const Color(0xFFDCFCE7);
+    Color statusBorder = const Color(0xFF86EFAC);
+    if (overallStatus == 'Cancelled') {
+      statusColor = const Color(0xFFB91C1C);
+      statusBg = const Color(0xFFFEE2E2);
+      statusBorder = const Color(0xFFFCA5A5);
+    } else if (overallStatus == 'Completed') {
+      statusColor = const Color(0xFF0369A1);
+      statusBg = const Color(0xFFE0F2FE);
+      statusBorder = const Color(0xFF7DD3FC);
+    }
 
     return Container(
       width: double.infinity,
@@ -422,42 +692,63 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Row 1: Booking ID Tag + Name & Mobile + Call & WhatsApp buttons
           Row(
             children: [
-              // Booking ID Pill Tag
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding:
+                const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFDCFCE7),
+                  color: statusBg,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFF86EFAC)),
+                  border: Border.all(color: statusBorder),
                 ),
                 child: Text(
                   bookingCode,
-                  style: const TextStyle(
-                    color: Color(0xFF15803D),
+                  style: TextStyle(
+                    color: statusColor,
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
-
               const SizedBox(width: 10),
-
-              // Customer Name & Mobile Column
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      pilgrimName,
-                      style: const TextStyle(
-                        color: Color(0xFF0F172A),
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.1,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            pilgrimName,
+                            style: const TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (source == 'Referral') ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'Referral',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFB45309),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Row(
@@ -469,7 +760,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          mobile,
+                          mobileDisplay,
                           style: const TextStyle(
                             color: Color(0xFF334155),
                             fontSize: 12.5,
@@ -481,58 +772,36 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                   ],
                 ),
               ),
-
-              // Green Phone Call Button
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Calling $pilgrimName ($mobile)...')),
-                  );
-                },
+                onTap: () => _launchPhoneCall(whatsappDigits, pilgrimName),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF064E3B), // Dark Green
+                    color: const Color(0xFF064E3B),
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF064E3B).withValues(alpha: 0.30),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                   child: const Center(
                     child: Icon(Icons.phone, color: Colors.white, size: 18),
                   ),
                 ),
               ),
-
               const SizedBox(width: 6),
-
-              // WhatsApp Chat Button
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Opening WhatsApp chat with $pilgrimName ($mobile)...')),
-                  );
-                },
+                onTap: () => _launchWhatsAppChat(
+                  whatsappDigits,
+                  pilgrimName,
+                  bookingCode,
+                  pkgTitle,
+                ),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF25D366), // WhatsApp Green
+                    color: const Color(0xFF25D366),
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF25D366).withValues(alpha: 0.30),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                   child: const Center(
                     child: HugeIcon(
@@ -548,7 +817,6 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
 
           const SizedBox(height: 10),
 
-          // Line 2: Package Name : <package Name>
           RichText(
             text: TextSpan(
               children: [
@@ -563,7 +831,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                 TextSpan(
                   text: pkgTitle,
                   style: const TextStyle(
-                    color: Color(0xFF15803D), // Islamic Green Accent
+                    color: Color(0xFF15803D),
                     fontSize: 12.5,
                     fontWeight: FontWeight.bold,
                   ),
@@ -574,12 +842,27 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
 
           const SizedBox(height: 4),
 
-          // Line 3: City : <user city>
           RichText(
             text: TextSpan(
               children: [
                 const TextSpan(
-                  text: 'City : ',
+                  text: 'Seats Booked : ',
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                TextSpan(
+                  text: '$seatsBooked Seat${seatsBooked > 1 ? 's' : ''}',
+                  style: const TextStyle(
+                    color: Color(0xFF334155),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const TextSpan(
+                  text: '   •   City : ',
                   style: TextStyle(
                     color: Color(0xFF0F172A),
                     fontSize: 12.5,
@@ -589,7 +872,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                 TextSpan(
                   text: city,
                   style: const TextStyle(
-                    color: Color(0xFF0369A1), // Soft Blue Accent
+                    color: Color(0xFF0369A1),
                     fontSize: 12.5,
                     fontWeight: FontWeight.bold,
                   ),
@@ -600,7 +883,6 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
 
           const SizedBox(height: 4),
 
-          // Line 4: Travel Date : <departure date>
           RichText(
             text: TextSpan(
               children: [
@@ -624,30 +906,89 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
             ),
           ),
 
-          const SizedBox(height: 4),
+          const SizedBox(height: 10),
 
-          // Line 5: Booking Status : Confirmed
-          RichText(
-            text: TextSpan(
-              children: [
-                const TextSpan(
-                  text: 'Booking Status : ',
-                  style: TextStyle(
-                    color: Color(0xFF0F172A),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              RichText(
+                text: TextSpan(
+                  children: [
+                    const TextSpan(
+                      text: 'Booking Status : ',
+                      style: TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    TextSpan(
+                      text: overallStatus,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isUpdating)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.primary,
+                  ),
+                )
+              else
+                PopupMenuButton<String>(
+                  onSelected: (next) => _changeBookingStatus(booking, next),
+                  itemBuilder: (_) => const <PopupMenuEntry<String>>[
+                    PopupMenuItem<String>(
+                      value: 'Confirmed',
+                      child: Text('Mark Confirmed'),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'Completed',
+                      child: Text('Mark Journey Completed'),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'Cancelled',
+                      child: Text(
+                        'Cancel Booking (Restore Seats)',
+                        style: TextStyle(color: Color(0xFFDC2626)),
+                      ),
+                    ),
+                  ],
+                  child: Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Update Status',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                        SizedBox(width: 4),
+                        Icon(Icons.more_horiz_rounded,
+                            size: 15, color: Color(0xFF334155)),
+                      ],
+                    ),
                   ),
                 ),
-                TextSpan(
-                  text: overallStatus,
-                  style: const TextStyle(
-                    color: Color(0xFF15803D), // Green Confirmed Accent
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
         ],
       ),

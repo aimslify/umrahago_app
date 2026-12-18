@@ -2310,6 +2310,64 @@ class _LoginScreenState extends State<LoginScreen>
                                           ),
                                         ],
                                       ),
+
+                                      const SizedBox(height: 12),
+                                      const Row(
+                                        children: [
+                                          Expanded(
+                                              child: Divider(
+                                                  color: Color(0xFFE2E8F0))),
+                                          Padding(
+                                            padding: EdgeInsets.symmetric(
+                                                horizontal: 10),
+                                            child: Text(
+                                              'OR',
+                                              style: TextStyle(
+                                                color: Color(0xFF94A3B8),
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                              child: Divider(
+                                                  color: Color(0xFFE2E8F0))),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 14),
+
+                                      // UmrahGo Market Button (Navigates to Pilgrim User Home View)
+                                      SizedBox(
+                                        width: double.infinity,
+                                        height: 48,
+                                        child: ElevatedButton.icon(
+                                          onPressed: _continueAsGuest,
+                                          icon: const Icon(
+                                            Icons.shopping_bag_rounded,
+                                            color: Color(0xFFD4AF37),
+                                            size: 20,
+                                          ),
+                                          label: const Text(
+                                            'UmrahGo Market',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.bold,
+                                              letterSpacing: 0.3,
+                                            ),
+                                          ),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor:
+                                                const Color(0xFF064E3B),
+                                            foregroundColor: Colors.white,
+                                            elevation: 2,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),

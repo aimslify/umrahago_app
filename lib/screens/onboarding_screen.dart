@@ -176,8 +176,8 @@ class _AppOnboardingScreenState extends State<AppOnboardingScreen> {
                       ),
                     ),
 
-                    // 3D Glossy Bubble Effect Capsule Button (Royal Emerald + Metallic Gold Ring)
-                    _build3DBubbleButton(),
+                    // Simple & Elegant Flat Next Button
+                    _buildNextButton(),
                   ],
                 ),
               ),
@@ -188,40 +188,15 @@ class _AppOnboardingScreenState extends State<AppOnboardingScreen> {
     );
   }
 
-  // 3D GLOSSY BUBBLE EFFECT CAPSULE BUTTON
-  Widget _build3DBubbleButton() {
+  // Simple & Elegant Flat Next Button (Rich Emerald, Flat Design)
+  Widget _buildNextButton() {
     final isLast = _currentPage == _onboardingData.length - 1;
 
     return Container(
-      height: 50,
+      height: 48,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(
-          color: const Color(0xFFD4AF37), // Metallic Gold Ring Border
-          width: 1.8,
-        ),
-        boxShadow: [
-          // 3D Bottom Bubble Shadow Glow
-          BoxShadow(
-            color: const Color(0xFF064E3B).withValues(alpha: 0.40),
-            blurRadius: 12,
-            offset: const Offset(0, 5),
-          ),
-          BoxShadow(
-            color: const Color(0xFFD4AF37).withValues(alpha: 0.25),
-            blurRadius: 6,
-            offset: const Offset(0, -1),
-          ),
-        ],
-        gradient: const LinearGradient(
-          colors: [
-            Color(0xFF0D7A5D),
-            Color(0xFF064E3B),
-            Color(0xFF032B20),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: const Color(0xFF064E3B),
+        borderRadius: BorderRadius.circular(24),
       ),
       child: Material(
         color: Colors.transparent,
@@ -236,63 +211,29 @@ class _AppOnboardingScreenState extends State<AppOnboardingScreen> {
               _navigateToMain();
             }
           },
-          borderRadius: BorderRadius.circular(30),
-          child: Stack(
-            children: [
-              // Top Glossy Reflection Overlay
-              Positioned(
-                top: 0,
-                left: 12,
-                right: 12,
-                height: 18,
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(20)),
-                    gradient: LinearGradient(
-                      colors: [
-                        Colors.white.withValues(alpha: 0.35),
-                        Colors.white.withValues(alpha: 0.0),
-                      ],
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                    ),
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  isLast ? 'Get Started' : 'Next',
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    letterSpacing: 0.2,
                   ),
                 ),
-              ),
-
-              // Button Text & Trailing Icon
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      isLast ? 'Get Started  ' : 'Next  ',
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                        letterSpacing: 0.3,
-                        shadows: [
-                          Shadow(
-                            color: Colors.black38,
-                            blurRadius: 3,
-                            offset: Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(
-                      Icons.arrow_forward_rounded,
-                      color: Colors.white,
-                      size: 18,
-                    ),
-                  ],
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.arrow_forward_rounded,
+                  color: Colors.white,
+                  size: 18,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

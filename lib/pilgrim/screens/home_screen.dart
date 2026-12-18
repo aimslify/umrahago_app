@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/exact_package_card.dart';
@@ -14,10 +16,12 @@ import '../../widgets/shimmer_loading.dart';
 import '../../widgets/umrah_app_bar.dart';
 import 'package_detail_screen.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class HomeScreen extends StatefulWidget {
   final VoidCallback? onViewAllPackagesTap;
   final bool isGuest;
-  final Map<String, dynamic>? userData;
+  final JsonMap? userData;
 
   const HomeScreen({
     super.key,
@@ -31,77 +35,75 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  // Full-width banner controller for clean, edge-to-edge carousel
   final PageController _bannerController =
-      PageController(viewportFraction: 1.0);
+  PageController(viewportFraction: 1.0);
   int _currentBannerIndex = 0;
   Timer? _carouselTimer;
 
   String _selectedFeaturedCategory = 'All';
   String _currentLocation = 'Bengaluru, India';
 
-  final List<Map<String, String>> _bannerData = [
+  // Fallback local slides shown ONLY when 0 active banners exist in Super Admin
+  final List<JsonMap> _fallbackBannerData = const <JsonMap>[
     {
-      'badge': '★ EXCLUSIVE OFFER',
-      'title1': '★ SPECIAL DEALS',
-      'title2': 'For Family Groups',
+      'is_live': false,
+      'badge_text': 'Special Offer  Up to 20% OFF',
+      'title': '★ SPECIAL DEALS\nBest Umrah Packages',
       'subtitle':
-          'Book together and enjoy customized Umrah packages for family.',
-      'buttonText': 'Explore Now',
+      'Book together and enjoy customized Umrah packages for family.',
       'imageAsset': 'assets/images/makka.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=1000',
+      'action_type': 'none',
+      'action_target': '',
     },
     {
-      'badge': '🕌 HOLY MAKKAH',
-      'title1': 'A Journey of Faith',
-      'title2': 'Makkah Packages',
+      'is_live': false,
+      'badge_text': '🕌 HOLY MAKKAH',
+      'title': 'A Journey of Faith\nBest Umrah Packages',
       'subtitle':
-          'Experience sacred Umrah journeys near Al-Haram with UmrahaGo.',
-      'buttonText': 'Explore Packages',
+      'Experience sacred Umrah journeys near Al-Haram with UmrahaGo.',
       'imageAsset': 'assets/images/makka.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=1000',
+      'action_type': 'none',
+      'action_target': '',
     },
     {
-      'badge': '✨ SPIRITUAL MADINAH',
-      'title1': 'Peace & Blessings',
-      'title2': 'Madinah Stays',
+      'is_live': false,
+      'badge_text': '✨ SPIRITUAL MADINAH',
+      'title': 'Peace & Blessings\nMadinah Stays',
       'subtitle':
-          'Comfortable stays near Masjid An-Nabawi Al-Sharif with guided Ziyarat.',
-      'buttonText': 'View Hotels',
+      'Comfortable stays near Masjid An-Nabawi Al-Sharif with guided Ziyarat.',
       'imageAsset': 'assets/images/madina.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1564769625905-50e93615e769?q=80&w=1000',
+      'action_type': 'none',
+      'action_target': '',
     },
   ];
 
-  String _searchQuery = '';
+  List<JsonMap> _liveBanners = <JsonMap>[];
+
+  List<JsonMap> get _activeCarouselList =>
+      _liveBanners.isNotEmpty ? _liveBanners : _fallbackBannerData;
+
+  final String _searchQuery = '';
   bool _isLoadingLivePackages = true;
-  List<Map<String, dynamic>> _liveApiPackages = [];
+  List<JsonMap> _liveApiPackages = <JsonMap>[];
   double? _userLatitude;
   double? _userLongitude;
 
-  // Animated Search Bar Hint Text, Filter & Sort State
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   int _currentHintIndex = 0;
   Timer? _hintTimer;
   String _selectedSortOption = 'Recommended for you';
 
-  // Filter Modal State Variables (ALL CLEARED BY DEFAULT ON APP STARTUP)
   String _filterPilgrimageType = 'Umrah';
   String? _filterDuration;
   String? _filterMakkahStay = 'Any';
   String? _filterMadinahStay = 'Any';
   RangeValues _filterPriceRange = const RangeValues(20000, 250000);
   String _filterCategory = 'All';
-  final Set<int> _filterMakkahRatings = {};
-  final Set<int> _filterMadinahRatings = {};
   String? _filterHaramDistance = 'Any';
   String _filterHaramDistanceOption = 'Any Distance';
 
-  final List<String> _animatedSearchHints = [
+  final List<String> _animatedSearchHints = const <String>[
     '✨ Search with AI...',
     '🕌 Find best packages...',
     '🏷️ Super saver packages...',
@@ -114,9 +116,9 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _startCarouselTimer();
     _initLoggedInUserCity();
+    _loadLiveHomeBanners();
     _loadLiveFeaturedPackages();
 
-    // Timer for Cycling Animated Search Hints every 1 second
     _hintTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (mounted && _searchController.text.isEmpty) {
         setState(() {
@@ -137,12 +139,94 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _loadLiveHomeBanners() async {
+    try {
+      final rawBanners = await ApiService.fetchHomeBanners();
+      if (!mounted) return;
+      final List<JsonMap> parsed = <JsonMap>[];
+      for (final b in rawBanners) {
+        if (b is Map) {
+          final map = JsonMap.from(b);
+          final imgUrl = (map['full_image_url'] ??
+              ApiService.getImageUrl(map['image_url']?.toString()))
+              .toString();
+          parsed.add(<String, dynamic>{
+            ...map,
+            'is_live': true,
+            'full_image_url': imgUrl,
+          });
+        }
+      }
+      setState(() {
+        _liveBanners = parsed;
+        if (_currentBannerIndex >= _activeCarouselList.length) {
+          _currentBannerIndex = 0;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _handleBannerTap(JsonMap banner) async {
+    final actionType =
+    (banner['action_type'] ?? 'none').toString().trim().toLowerCase();
+    final target = (banner['action_target'] ?? '').toString().trim();
+    if (actionType == 'none' || target.isEmpty) return;
+
+    if (actionType == 'category') {
+      const List<String> allowedCats = <String>[
+        'All',
+        'Economy',
+        'Premium',
+        'VIP',
+        'Ramzan',
+      ];
+      String matched = 'All';
+      for (final c in allowedCats) {
+        if (c.toLowerCase() == target.toLowerCase()) {
+          matched = c;
+          break;
+        }
+      }
+      setState(() {
+        _selectedFeaturedCategory = matched;
+        _filterCategory = matched;
+      });
+      await _loadLiveFeaturedPackages();
+      return;
+    }
+
+    if (actionType == 'package') {
+      final pkgId = int.tryParse(target);
+      if (pkgId != null && pkgId > 0) {
+        final detail = await ApiService.fetchPackageDetail(pkgId);
+        if (detail != null && mounted) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => PackageDetailScreen(
+                packageItem: JsonMap.from(detail),
+                isGuest: widget.isGuest,
+              ),
+            ),
+          );
+        }
+      }
+      return;
+    }
+
+    if (actionType == 'url') {
+      final uri = Uri.tryParse(target);
+      if (uri != null) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    }
+  }
+
   Future<void> _loadLiveFeaturedPackages() async {
     if (!mounted) return;
     setState(() => _isLoadingLivePackages = true);
 
     final String? cityFilter =
-        _extractedCityName.isNotEmpty ? _extractedCityName : null;
+    _extractedCityName.isNotEmpty ? _extractedCityName : null;
 
     final rawList = await ApiService.fetchPackages(
       departureCity: cityFilter,
@@ -159,24 +243,24 @@ class _HomeScreenState extends State<HomeScreen> {
           _liveApiPackages =
               rawList.map((item) => _normalizeBackendPackage(item)).toList();
         } else {
-          _liveApiPackages = [];
+          _liveApiPackages = <JsonMap>[];
         }
         _isLoadingLivePackages = false;
       });
     }
   }
 
-  Map<String, dynamic> _normalizeBackendPackage(dynamic rawItem) {
-    if (rawItem is! Map) return {};
-    return Map<String, dynamic>.from(rawItem);
+  JsonMap _normalizeBackendPackage(dynamic rawItem) {
+    if (rawItem is! Map) return <String, dynamic>{};
+    return JsonMap.from(rawItem);
   }
 
   void _initLoggedInUserCity() {
     if (widget.userData != null && widget.userData?['is_guest'] != true) {
       final cityVal = (widget.userData?['city'] ??
-              widget.userData?['departure_city'] ??
-              widget.userData?['cityVal'] ??
-              '')
+          widget.userData?['departure_city'] ??
+          widget.userData?['cityVal'] ??
+          '')
           .toString()
           .trim();
       final stateVal = (widget.userData?['state'] ?? '').toString().trim();
@@ -189,10 +273,9 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Check Permission State on App Startup
   Future<void> _checkAndPromptThreeOptionPermission() async {
     try {
-      LocationPermission permission = await Geolocator.checkPermission();
+      final LocationPermission permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         _showFindCityDealsIntroModal();
       } else if (permission == LocationPermission.whileInUse ||
@@ -204,7 +287,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Step 1: "Find City Departure Deals" Introductory Modal
   void _showFindCityDealsIntroModal() {
     if (!mounted) return;
 
@@ -222,7 +304,6 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Icon Badge
               Container(
                 width: 64,
                 height: 64,
@@ -237,8 +318,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-
-              // Title
               const Text(
                 'Find City Departure Deals',
                 style: TextStyle(
@@ -248,8 +327,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-
-              // Description
               const Text(
                 'UmrahaGo detects Umrah group flight departures and localized package deals available near your city.',
                 textAlign: TextAlign.center,
@@ -260,8 +337,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-
-              // Primary Action: Continue to Location Consent
               SizedBox(
                 width: double.infinity,
                 height: 48,
@@ -287,9 +362,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-
               const SizedBox(height: 10),
-
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
@@ -313,6 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed: () {
                       Navigator.pop(context);
                       setState(() => _currentLocation = 'All India Deals');
+                      _loadLiveFeaturedPackages();
                     },
                     child: const Text(
                       'Skip for Now',
@@ -332,7 +406,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Step 2: Streamlined 3-Button Permission Dialog (Allow Now, Allow Always, Never)
   void _showStreamlinedLocationConsentDialog() {
     if (!mounted) return;
 
@@ -365,7 +438,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-
                 const Text(
                   'Location Consent',
                   style: TextStyle(
@@ -375,7 +447,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 6),
-
                 const Text(
                   'Choose permission duration to find flight deals near your city.',
                   textAlign: TextAlign.center,
@@ -386,8 +457,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 18),
-
-                // Button 1: Allow Now
                 SizedBox(
                   width: double.infinity,
                   height: 44,
@@ -413,10 +482,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 8),
-
-                // Button 2: Allow Always
                 SizedBox(
                   width: double.infinity,
                   height: 44,
@@ -443,10 +509,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 6),
-
-                // Button 3: Never
                 SizedBox(
                   width: double.infinity,
                   height: 38,
@@ -454,6 +517,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed: () {
                       Navigator.pop(context);
                       setState(() => _currentLocation = 'All India Deals');
+                      _loadLiveFeaturedPackages();
                     },
                     icon: const Icon(Icons.close_rounded,
                         size: 16, color: AppColors.textSecondary),
@@ -476,7 +540,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showManualCitySelectionModal() {
-    final cities = [
+    const List<String> cities = <String>[
       'Mumbai, Maharashtra',
       'New Delhi, Delhi',
       'Hyderabad, Telangana',
@@ -541,6 +605,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       onTap: () {
                         setState(() => _currentLocation = city);
                         Navigator.pop(context);
+                        _loadLiveFeaturedPackages();
                       },
                     );
                   },
@@ -553,7 +618,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Fetch Position & Format City, Country
   Future<void> _requestAndFetchNativeLocation() async {
     if (!mounted) return;
 
@@ -572,8 +636,7 @@ class _HomeScreenState extends State<HomeScreen> {
           });
         }
 
-        // Fetch GPS Position
-        Position position = await Geolocator.getCurrentPosition(
+        final Position position = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.medium,
             timeLimit: Duration(seconds: 8),
@@ -583,18 +646,17 @@ class _HomeScreenState extends State<HomeScreen> {
         _userLatitude = position.latitude;
         _userLongitude = position.longitude;
 
-        // Reverse Geocode Coordinates to City and Country
         final url = Uri.parse(
           'https://nominatim.openstreetmap.org/reverse?format=json&lat=${position.latitude}&lon=${position.longitude}',
         );
         final response = await http.get(
           url,
-          headers: {'User-Agent': 'UmrahaGoApp/1.0'},
+          headers: <String, String>{'User-Agent': 'UmrahaGoApp/1.0'},
         ).timeout(const Duration(seconds: 5));
 
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
-          final address = data['address'] as Map<String, dynamic>?;
+          final address = data['address'] as JsonMap?;
           if (address != null) {
             final city = address['city'] ??
                 address['town'] ??
@@ -611,6 +673,7 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() {
                 _currentLocation = '$city, $country';
               });
+              await _loadLiveFeaturedPackages();
             }
             return;
           }
@@ -620,7 +683,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) {
         setState(() => _currentLocation = 'Bengaluru, India');
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _currentLocation = 'Bengaluru, India';
@@ -632,15 +695,16 @@ class _HomeScreenState extends State<HomeScreen> {
   void _startCarouselTimer() {
     _carouselTimer =
         Timer.periodic(const Duration(milliseconds: 3500), (timer) {
-      if (_bannerController.hasClients) {
-        int nextIndex = (_currentBannerIndex + 1) % _bannerData.length;
-        _bannerController.animateToPage(
-          nextIndex,
-          duration: const Duration(milliseconds: 600),
-          curve: Curves.easeInOutCubic,
-        );
-      }
-    });
+          final slides = _activeCarouselList;
+          if (_bannerController.hasClients && slides.length > 1) {
+            final int nextIndex = (_currentBannerIndex + 1) % slides.length;
+            _bannerController.animateToPage(
+              nextIndex,
+              duration: const Duration(milliseconds: 600),
+              curve: Curves.easeInOutCubic,
+            );
+          }
+        });
   }
 
   @override
@@ -656,12 +720,12 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final double screenWidth = MediaQuery.of(context).size.width;
+    final double bannerHeight = (screenWidth * 0.36).clamp(130.0, 150.0);
 
     return Container(
-      color: AppColors.background, // Light Green (#EBF4EE)
+      color: AppColors.background,
       child: Column(
         children: [
-          // 1. Shared Modern Top App Bar (Shows City & Country under logo)
           UmrahAppBar(
             currentLocation: _currentLocation,
             onLocationTap: () {
@@ -670,53 +734,51 @@ class _HomeScreenState extends State<HomeScreen> {
             onNotificationTap: () => _showNotificationSheet(context),
             notificationCount: 3,
           ),
-
-          // Main Intelligent Collapsing Scrollable Area with Floating Filter/Sort Pill Bar
           Expanded(
             child: Stack(
               children: [
-                CustomScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  slivers: [
-                    // Full Width Edge-to-Edge Collapsing Hero Carousel Header
-                    SliverAppBar(
-                      expandedHeight: 180.0,
-                      collapsedHeight: 0.0,
-                      toolbarHeight: 0.0,
-                      pinned: false,
-                      floating: false,
-                      automaticallyImplyLeading: false,
-                      backgroundColor: Colors.transparent,
-                      elevation: 0,
-                      flexibleSpace: FlexibleSpaceBar(
-                        collapseMode: CollapseMode.parallax,
-                        background: _buildScreenshotHeroSection(screenWidth),
-                      ),
+                RefreshIndicator(
+                  color: AppColors.primary,
+                  onRefresh: () async {
+                    await Future.wait(<Future<void>>[
+                      _loadLiveHomeBanners(),
+                      _loadLiveFeaturedPackages(),
+                    ]);
+                  },
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
                     ),
-
-                    // Main Body Content
-                    SliverList(
-                      delegate: SliverChildListDelegate([
-                        const SizedBox(height: 12),
-
-                        // Explore Packages Grid & Filters
-                        _buildFeaturedPackagesSection(context, screenWidth),
-
-                        const SizedBox(height: 20),
-
-                        // Today's Reminder / Why Choose Section
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: _buildWhyChooseSection(),
+                    slivers: [
+                      SliverAppBar(
+                        expandedHeight: bannerHeight,
+                        collapsedHeight: 0.0,
+                        toolbarHeight: 0.0,
+                        pinned: false,
+                        floating: false,
+                        automaticallyImplyLeading: false,
+                        backgroundColor: Colors.transparent,
+                        elevation: 0,
+                        flexibleSpace: FlexibleSpaceBar(
+                          collapseMode: CollapseMode.parallax,
+                          background: _buildScreenshotHeroSection(screenWidth, bannerHeight),
                         ),
-
-                        const SizedBox(height: 100), // Extra bottom space for floating pill
-                      ]),
-                    ),
-                  ],
+                      ),
+                      SliverList(
+                        delegate: SliverChildListDelegate([
+                          const SizedBox(height: 12),
+                          _buildFeaturedPackagesSection(context, screenWidth),
+                          const SizedBox(height: 20),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: _buildWhyChooseSection(),
+                          ),
+                          const SizedBox(height: 100),
+                        ]),
+                      ),
+                    ],
+                  ),
                 ),
-
-                // Floating Hovering Emerald Filter, Sort & AI Pill Bar (Floating above bottom nav bar)
                 Positioned(
                   bottom: 78,
                   left: 0,
@@ -733,168 +795,215 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // SCREENSHOT ALIGNED HERO SECTION (HERO CAROUSEL CARD)
-  Widget _buildScreenshotHeroSection(double screenWidth) {
+  // ===========================================================================
+  // LIVE SUPER-ADMIN DRIVEN HERO CAROUSEL (WITH FALLBACK TO LOCAL ASSETS)
+  // ===========================================================================
+  Widget _buildScreenshotHeroSection(double screenWidth, double bannerHeight) {
+    final slides = _activeCarouselList;
+
     return Container(
       width: double.infinity,
-      height: 180,
+      height: bannerHeight,
       color: AppColors.primary,
       child: Stack(
         children: [
           PageView.builder(
             controller: _bannerController,
-            itemCount: _bannerData.length,
+            itemCount: slides.length,
             onPageChanged: (index) {
               setState(() {
                 _currentBannerIndex = index;
               });
             },
             itemBuilder: (context, index) {
-              final item = _bannerData[index];
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.asset(
-                    item['imageAsset']!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      color: AppColors.primary,
-                      child: CustomPaint(painter: KaabaBackgroundPainter()),
-                    ),
-                  ),
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          AppColors.primary.withValues(alpha: 0.94),
-                          AppColors.primary.withValues(alpha: 0.60),
-                          Colors.black.withValues(alpha: 0.25),
-                        ],
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 18, vertical: 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          item['title1'] != null && item['title1']!.isNotEmpty
-                              ? '${item['title1']}\nBest Umrah Packages'
-                              : 'Discover Best\nUmrah Packages',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            height: 1.15,
-                            letterSpacing: 0.2,
+              final item = slides[index];
+              final bool isLive = item['is_live'] == true;
+              final String titleText = (item['title'] ?? '').toString().trim();
+              final String subtitleText =
+              (item['subtitle'] ?? '').toString().trim();
+              final String badgeText =
+              (item['badge_text'] ?? '').toString().trim();
+              final String actionType =
+              (item['action_type'] ?? 'none').toString().trim();
+              final bool hasTextOverlay = titleText.isNotEmpty ||
+                  subtitleText.isNotEmpty ||
+                  badgeText.isNotEmpty;
+
+              return GestureDetector(
+                onTap: () => _handleBannerTap(item),
+                child: Container(
+                  color: AppColors.primary,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // 1. Background Image: Fitted image without stretching
+                      if (isLive)
+                        CachedNetworkImage(
+                          imageUrl: (item['full_image_url'] ?? '').toString(),
+                          fit: BoxFit.contain,
+                          alignment: Alignment.center,
+                          placeholder: (context, url) => Container(
+                            color: AppColors.primary,
+                            child: CustomPaint(painter: KaabaBackgroundPainter()),
                           ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          item['subtitle'] ?? 'Travel with Trusted Agents',
-                          style: const TextStyle(
-                            color: AppColors.softGreen,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
+                          errorWidget: (context, url, error) => Image.asset(
+                            'assets/images/makka.jpg',
+                            fit: BoxFit.contain,
+                            alignment: Alignment.center,
+                            errorBuilder: (_, __, ___) => Container(
+                              color: AppColors.primary,
+                              child:
+                              CustomPaint(painter: KaabaBackgroundPainter()),
+                            ),
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        )
+                      else
+                        Image.asset(
+                          (item['imageAsset'] ?? 'assets/images/makka.jpg')
+                              .toString(),
+                          fit: BoxFit.contain,
+                          alignment: Alignment.center,
+                          errorBuilder: (_, __, ___) => Container(
+                            color: AppColors.primary,
+                            child: CustomPaint(painter: KaabaBackgroundPainter()),
+                          ),
                         ),
-                        const SizedBox(height: 12),
-                        // Floating Offer Pill & Circular Golden Arrow
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFFF0A5)
-                                    .withValues(alpha: 0.92),
-                                borderRadius: BorderRadius.circular(20),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.10),
-                                    blurRadius: 6,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: const [
-                                  Text(
-                                    'Special Offer  ',
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        color: AppColors.textSecondary,
-                                        fontWeight: FontWeight.w600),
-                                  ),
-                                  Text(
-                                    'Up to 20% OFF',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.textPrimary,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                ],
-                              ),
+
+                      // 2. Gradient Scrim (Only applied if banner has overlay text)
+                      if (hasTextOverlay)
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: <Color>[
+                                AppColors.primary.withValues(alpha: 0.92),
+                                AppColors.primary.withValues(alpha: 0.58),
+                                Colors.black.withValues(alpha: 0.22),
+                              ],
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
                             ),
-                            const Spacer(),
-                            // Golden Circular Arrow Button
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: const BoxDecoration(
-                                color: AppColors.royalGold,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.arrow_forward_rounded,
-                                color: Color(0xFF041A13),
-                                size: 20,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ],
-                    ),
+
+                      // 3. Optional Text & Offer Pill Overlay
+                      if (hasTextOverlay)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (titleText.isNotEmpty)
+                                Text(
+                                  titleText,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.bold,
+                                    height: 1.15,
+                                    letterSpacing: 0.2,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              if (subtitleText.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  subtitleText,
+                                  style: const TextStyle(
+                                    color: AppColors.softGreen,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                              if (badgeText.isNotEmpty ||
+                                  actionType != 'none') ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    if (badgeText.isNotEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFFF0A5)
+                                              .withValues(alpha: 0.92),
+                                          borderRadius: BorderRadius.circular(20),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.10),
+                                              blurRadius: 4,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Text(
+                                          badgeText,
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            color: AppColors.textPrimary,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    const Spacer(),
+                                    if (actionType != 'none' || !isLive)
+                                      Container(
+                                        width: 32,
+                                        height: 32,
+                                        decoration: const BoxDecoration(
+                                          color: AppColors.royalGold,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.arrow_forward_rounded,
+                                          color: Color(0xFF041A13),
+                                          size: 17,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-                ],
+                ),
               );
             },
           ),
 
           // Bottom Indicator Dots
-          Positioned(
-            bottom: 10,
-            left: 0,
-            right: 0,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(_bannerData.length, (index) {
-                final isActive = _currentBannerIndex == index;
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  height: 7,
-                  width: isActive ? 18 : 7,
-                  decoration: BoxDecoration(
-                    color: isActive
-                        ? AppColors.royalGold
-                        : Colors.white.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                );
-              }),
+          if (slides.length > 1)
+            Positioned(
+              bottom: 6,
+              left: 0,
+              right: 0,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(slides.length, (index) {
+                  final isActive = _currentBannerIndex == index;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    height: 5,
+                    width: isActive ? 16 : 5,
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? AppColors.royalGold
+                          : Colors.white.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  );
+                }),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -909,37 +1018,56 @@ class _HomeScreenState extends State<HomeScreen> {
     return _currentLocation.split(',').first.trim();
   }
 
-  int _getUniqueAgenciesCount(List<Map<String, dynamic>> packages) {
-    final set = <String>{};
-    for (var p in packages) {
+  int _getUniqueAgenciesCount(List<JsonMap> packages) {
+    final Set<String> set = <String>{};
+    for (final p in packages) {
       final name = (p['agency_name'] ?? p['agencyName'] ?? p['agency'] ?? '')
           .toString()
           .trim();
       if (name.isNotEmpty) set.add(name);
     }
-    return set.isEmpty ? 18 : set.length;
+    return set.isEmpty ? 1 : set.length;
   }
 
-  List<Map<String, dynamic>> _getFilteredFeaturedPackages() {
+  List<JsonMap> _getFilteredFeaturedPackages() {
     final city = _extractedCityName.toLowerCase();
     final search = _searchQuery.trim().toLowerCase();
+    final targetType = _filterPilgrimageType.toLowerCase();
 
     final list = _liveApiPackages.where((p) {
-      // 1. Category Filter (From Chips or Modal Filter)
-      final pCat = (p['category'] ?? p['badge_text'] ?? '').toString().toLowerCase();
+      // 1. Category Filter
+      final pCat =
+      (p['category'] ?? p['pkg_cat'] ?? p['badge_text'] ?? '')
+          .toString()
+          .toLowerCase();
       final targetCat = _selectedFeaturedCategory.toLowerCase();
       if (targetCat != 'all' && pCat != targetCat) {
         return false;
       }
 
-      // 2. Search Query Filter
+      // 2. Pilgrimage Type Filter (Umrah vs Baghdad)
+      final pType =
+      (p['destination_type'] ?? p['pilgrimage_type'] ?? 'umrah')
+          .toString()
+          .toLowerCase();
+      if (targetType.contains('baghdad') && !pType.contains('baghdad')) {
+        return false;
+      }
+      if (targetType == 'umrah' &&
+          pType.isNotEmpty &&
+          !pType.contains('umrah')) {
+        return false;
+      }
+
+      // 3. Search Query Filter
       if (search.isNotEmpty) {
-        final title =
-            (p['title'] ?? p['package_name'] ?? '').toString().toLowerCase();
-        final agency = (p['agency_name'] ?? p['agencyName'] ?? p['agency'] ?? '')
+        final title = (p['title'] ?? p['pkg_name'] ?? p['package_name'] ?? '')
             .toString()
             .toLowerCase();
-        final pCity = (p['departureCity'] ?? p['departure_city'] ?? '')
+        final agency =
+        (p['agency_name'] ?? p['agencyName'] ?? '').toString().toLowerCase();
+        final pCity =
+        (p['departureCity'] ?? p['departure_city'] ?? p['dept_city'] ?? '')
             .toString()
             .toLowerCase();
         final matchesSearch = title.contains(search) ||
@@ -948,16 +1076,22 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!matchesSearch) return false;
       }
 
-      // 3. Departure City Filter
+      // 4. Departure City Filter
       if (city.isNotEmpty) {
-        final pCity = (p['departureCity'] ?? p['departure_city'] ?? '')
+        final pCity =
+        (p['departureCity'] ?? p['departure_city'] ?? p['dept_city'] ?? '')
             .toString()
             .toLowerCase();
-        if (!pCity.contains(city) && !city.contains(pCity)) return false;
+        if (pCity.isNotEmpty &&
+            !pCity.contains(city) &&
+            !city.contains(pCity)) {
+          return false;
+        }
       }
 
-      // 4. Price Range Filter
-      final double price = double.tryParse((p['price'] ?? '128000')
+      // 5. Price Range Filter
+      final double price = double.tryParse(
+          (p['price'] ?? p['package_price'] ?? '128000')
               .toString()
               .replaceAll(RegExp(r'[^0-9.]'), '')) ??
           128000.0;
@@ -968,35 +1102,64 @@ class _HomeScreenState extends State<HomeScreen> {
       return true;
     }).toList();
 
-    // SORTING LOGIC MATCHING SCREENSHOT OPTIONS
     if (_selectedSortOption == 'Price: Low to High') {
       list.sort((a, b) {
-        final double pa = double.tryParse((a['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
-        final double pb = double.tryParse((b['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+        final double pa = double.tryParse((a['price'] ?? 0)
+            .toString()
+            .replaceAll(RegExp(r'[^0-9.]'), '')) ??
+            0;
+        final double pb = double.tryParse((b['price'] ?? 0)
+            .toString()
+            .replaceAll(RegExp(r'[^0-9.]'), '')) ??
+            0;
         return pa.compareTo(pb);
       });
     } else if (_selectedSortOption == 'Price: High to Low') {
       list.sort((a, b) {
-        final double pa = double.tryParse((a['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
-        final double pb = double.tryParse((b['price'] ?? 0).toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+        final double pa = double.tryParse((a['price'] ?? 0)
+            .toString()
+            .replaceAll(RegExp(r'[^0-9.]'), '')) ??
+            0;
+        final double pb = double.tryParse((b['price'] ?? 0)
+            .toString()
+            .replaceAll(RegExp(r'[^0-9.]'), '')) ??
+            0;
         return pb.compareTo(pa);
       });
     } else if (_selectedSortOption == 'Nearest Hotel to Haram') {
       list.sort((a, b) {
-        final int da = int.tryParse((a['makkah_distance'] ?? a['makkahDistance'] ?? '550').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 550;
-        final int db = int.tryParse((b['makkah_distance'] ?? b['makkahDistance'] ?? '550').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 550;
+        final int da = int.tryParse(
+            (a['makkah_distance'] ?? a['makkahDistance'] ?? '550')
+                .toString()
+                .replaceAll(RegExp(r'[^0-9]'), '')) ??
+            550;
+        final int db = int.tryParse(
+            (b['makkah_distance'] ?? b['makkahDistance'] ?? '550')
+                .toString()
+                .replaceAll(RegExp(r'[^0-9]'), '')) ??
+            550;
         return da.compareTo(db);
       });
     } else if (_selectedSortOption == 'Shortest Duration') {
       list.sort((a, b) {
-        final int da = int.tryParse((a['duration_days'] ?? a['durationDays'] ?? '14').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 14;
-        final int db = int.tryParse((b['duration_days'] ?? b['durationDays'] ?? '14').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 14;
+        final int da = int.tryParse(
+            (a['duration_days'] ?? a['durationDays'] ?? '14')
+                .toString()
+                .replaceAll(RegExp(r'[^0-9]'), '')) ??
+            14;
+        final int db = int.tryParse(
+            (b['duration_days'] ?? b['durationDays'] ?? '14')
+                .toString()
+                .replaceAll(RegExp(r'[^0-9]'), '')) ??
+            14;
         return da.compareTo(db);
       });
     } else if (_selectedSortOption == 'Nearest Departure Date') {
       list.sort((a, b) {
-        final String da = (a['departure_date'] ?? a['departureDate'] ?? '2025-12-31').toString();
-        final String db = (b['departure_date'] ?? b['departureDate'] ?? '2025-12-31').toString();
+        final String da =
+        (a['dept_date'] ?? a['departure_date'] ?? '2027-12-31').toString();
+        final String db =
+        (b['dept_date'] ?? b['departure_date'] ?? '2027-12-31').toString();
         return da.compareTo(db);
       });
     }
@@ -1059,7 +1222,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 16),
           ElevatedButton.icon(
-            onPressed: _loadLiveFeaturedPackages,
+            onPressed: () {
+              _loadLiveHomeBanners();
+              _loadLiveFeaturedPackages();
+            },
             icon: const Icon(Icons.refresh_rounded, size: 18),
             label: const Text('Retry Server Connection'),
             style: ElevatedButton.styleFrom(
@@ -1077,7 +1243,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildNoCityPackagesEmptyState() {
     final cityLabel =
-        _extractedCityName.isNotEmpty ? _extractedCityName : 'Your City';
+    _extractedCityName.isNotEmpty ? _extractedCityName : 'Your City';
 
     return Container(
       width: double.infinity,
@@ -1172,7 +1338,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // FEATURED PACKAGES SECTION (COMPLETE PACKAGES SHOWCASE)
   Widget _buildFeaturedPackagesSection(
       BuildContext context, double screenWidth) {
     final filtered = _getFilteredFeaturedPackages();
@@ -1180,62 +1345,56 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Padded Top Header Controls (Dual Dropdowns for Category & Pilgrim Type)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Eye-Catching & Elegant Dual Dropdowns
               _buildEyeCatchingDropdownsRow(),
-
-              const SizedBox(height: 12),
-
-              // Subheader text centered on screen: "126 Packages from 18 Agencies in Bangalore"
-              Center(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  child: RichText(
-                    textAlign: TextAlign.center,
-                    text: TextSpan(
-                      style: const TextStyle(
-                        color: Color(0xFF1E293B),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+              if (filtered.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Center(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: RichText(
+                      textAlign: TextAlign.center,
+                      text: TextSpan(
+                        style: const TextStyle(
+                          color: Color(0xFF1E293B),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: '${filtered.length}',
+                            style: const TextStyle(
+                              color: Color(0xFF6D28D9),
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const TextSpan(text: ' Packages from '),
+                          TextSpan(
+                            text: '${_getUniqueAgenciesCount(filtered)}',
+                            style: const TextStyle(
+                              color: Color(0xFF6D28D9),
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          TextSpan(
+                            text:
+                            ' Agencies in ${_extractedCityName.isNotEmpty ? _extractedCityName : "All India"}',
+                          ),
+                        ],
                       ),
-                      children: [
-                        TextSpan(
-                          text: '${filtered.length}',
-                          style: const TextStyle(
-                            color: Color(0xFF6D28D9), // Bold Purple
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const TextSpan(text: ' Packages from '),
-                        TextSpan(
-                          text: '${_getUniqueAgenciesCount(filtered)}',
-                          style: const TextStyle(
-                            color: Color(0xFF6D28D9), // Bold Purple
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        TextSpan(
-                          text:
-                              ' Agencies in ${_extractedCityName.isNotEmpty ? _extractedCityName : "Bangalore"}',
-                        ),
-                      ],
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
-
         const SizedBox(height: 14),
-
-        // Edge-to-Edge Package Cards List (0 Side Space)
         if (_isLoadingLivePackages) ...[
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
@@ -1251,7 +1410,7 @@ class _HomeScreenState extends State<HomeScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: ApiService.lastError.contains('Cannot reach') ||
-                    ApiService.lastError.contains('HTTP')
+                ApiService.lastError.contains('HTTP')
                 ? _buildServerOfflineCard()
                 : _buildNoCityPackagesEmptyState(),
           ),
@@ -1262,9 +1421,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // 3D FEATURED PACKAGE CARD
   Widget _buildFeaturedPackageCard(
-      BuildContext context, Map<String, dynamic> item, double screenWidth) {
+      BuildContext context, JsonMap item, double screenWidth) {
     return ExactPackageCard(
       item: item,
       onTap: () {
@@ -1280,7 +1438,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // WHY CHOOSE SECTION
   Widget _buildWhyChooseSection() {
     return Column(
       children: [
@@ -1292,7 +1449,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 height: 1,
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [Colors.transparent, AppColors.royalGold],
+                    colors: <Color>[Colors.transparent, AppColors.royalGold],
                   ),
                 ),
               ),
@@ -1324,19 +1481,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 height: 1,
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [AppColors.royalGold, Colors.transparent],
+                    colors: <Color>[AppColors.royalGold, Colors.transparent],
                   ),
                 ),
               ),
             ),
           ],
         ),
-
         const SizedBox(height: 16),
-
-        Row(
+        const Row(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: const [
+          children: [
             Expanded(
               child: FeatureCard(
                 icon: Icons.verified_outlined,
@@ -1372,10 +1527,15 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // EYE-CATCHING & ELEGANT DUAL DROPDOWNS ROW (Category & Pilgrim Type)
   Widget _buildEyeCatchingDropdownsRow() {
-    final categories = ['All', 'Economy', 'Premium', 'VIP', 'Ramzan'];
-    final pilgrimTypes = ['Umrah', 'Baghdad'];
+    const List<String> categories = <String>[
+      'All',
+      'Economy',
+      'Premium',
+      'VIP',
+      'Ramzan',
+    ];
+    const List<String> pilgrimTypes = <String>['Umrah', 'Baghdad'];
 
     IconData getCategoryIcon(String cat) {
       switch (cat) {
@@ -1405,9 +1565,11 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
+    final currentTypeVal =
+    _filterPilgrimageType.startsWith('Baghdad') ? 'Baghdad' : 'Umrah';
+
     return Row(
       children: [
-        // 1. PACKAGE CATEGORY DROPDOWN
         Expanded(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1415,7 +1577,7 @@ class _HomeScreenState extends State<HomeScreen> {
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: const Color(0xFFC084FC).withValues(alpha: 0.6), // Light Purple Glass Rim
+                color: const Color(0xFFC084FC).withValues(alpha: 0.6),
                 width: 1.3,
               ),
               boxShadow: [
@@ -1442,7 +1604,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 2),
                 DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
-                    value: _selectedFeaturedCategory,
+                    value: categories.contains(_selectedFeaturedCategory)
+                        ? _selectedFeaturedCategory
+                        : 'All',
                     isExpanded: true,
                     isDense: true,
                     icon: const Icon(Icons.keyboard_arrow_down_rounded,
@@ -1489,10 +1653,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-
         const SizedBox(width: 10),
-
-        // 2. PILGRIM TYPE DROPDOWN
         Expanded(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1500,7 +1661,7 @@ class _HomeScreenState extends State<HomeScreen> {
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: const Color(0xFF34D399).withValues(alpha: 0.6), // Light Emerald Glass Rim
+                color: const Color(0xFF34D399).withValues(alpha: 0.6),
                 width: 1.3,
               ),
               boxShadow: [
@@ -1527,7 +1688,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 2),
                 DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
-                    value: _filterPilgrimageType,
+                    value: currentTypeVal,
                     isExpanded: true,
                     isDense: true,
                     icon: const Icon(Icons.keyboard_arrow_down_rounded,
@@ -1536,17 +1697,16 @@ class _HomeScreenState extends State<HomeScreen> {
                     borderRadius: BorderRadius.circular(16),
                     items: pilgrimTypes.map((type) {
                       final String iconText = type == 'Umrah' ? '🕋' : '🕌';
-                      final String displayText =
-                          type == 'Umrah' ? 'Umrah' : 'Baghdad';
                       return DropdownMenuItem<String>(
                         value: type,
                         child: Row(
                           children: [
-                            Text(iconText, style: const TextStyle(fontSize: 14)),
+                            Text(iconText,
+                                style: const TextStyle(fontSize: 14)),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                displayText,
+                                type,
                                 style: const TextStyle(
                                   color: Color(0xFF0F172A),
                                   fontSize: 12.5,
@@ -1577,7 +1737,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // FLOATING HOVERING FILTER, SORT & AI GLASSY PILL BAR WITH CREAMY GLASSMORPHISM
   Widget _buildFloatingFilterSortPill(BuildContext context) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(30),
@@ -1586,10 +1745,10 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFFFFFDF5).withValues(alpha: 0.82), // Translucent Creamy Ivory Glass
+            color: const Color(0xFFFFFDF5).withValues(alpha: 0.82),
             borderRadius: BorderRadius.circular(30),
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.85), // Crisp White Glass Highlight Rim
+              color: Colors.white.withValues(alpha: 0.85),
               width: 1.3,
             ),
             boxShadow: [
@@ -1604,25 +1763,24 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Filter Button
               InkWell(
                 onTap: () => _showFilterBottomSheet(context),
                 borderRadius: BorderRadius.circular(20),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: const [
+                    children: [
                       Icon(
                         Icons.filter_alt_outlined,
-                        color: Color(0xFF045435), // Deep Emerald Green
+                        color: Color(0xFF045435),
                         size: 19,
                       ),
                       SizedBox(width: 6),
                       Text(
                         'Filter',
                         style: TextStyle(
-                          color: Color(0xFF045435), // Deep Emerald Green
+                          color: Color(0xFF045435),
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.2,
@@ -1632,34 +1790,30 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-
-              // Vertical Divider
               Container(
                 height: 20,
                 width: 1.2,
                 margin: const EdgeInsets.symmetric(horizontal: 10),
                 color: const Color(0xFF045435).withValues(alpha: 0.22),
               ),
-
-              // Sort Button
               InkWell(
                 onTap: () => _showSortBottomSheet(context),
                 borderRadius: BorderRadius.circular(20),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: const [
+                    children: [
                       Icon(
                         Icons.swap_vert_rounded,
-                        color: Color(0xFF045435), // Deep Emerald Green
+                        color: Color(0xFF045435),
                         size: 21,
                       ),
                       SizedBox(width: 6),
                       Text(
                         'Sort',
                         style: TextStyle(
-                          color: Color(0xFF045435), // Deep Emerald Green
+                          color: Color(0xFF045435),
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.2,
@@ -1669,16 +1823,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-
-              // Vertical Divider
               Container(
                 height: 20,
                 width: 1.2,
                 margin: const EdgeInsets.symmetric(horizontal: 10),
                 color: const Color(0xFF045435).withValues(alpha: 0.22),
               ),
-
-              // AI Chat Button
               InkWell(
                 onTap: () {
                   PackageAiBotSheet.show(context,
@@ -1686,7 +1836,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
                 borderRadius: BorderRadius.circular(20),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1704,7 +1855,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const Text(
                         'AI Chat',
                         style: TextStyle(
-                          color: Color(0xFF045435), // Deep Emerald Green
+                          color: Color(0xFF045435),
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.2,
@@ -1721,7 +1872,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // FILTER PACKAGES MODAL (MATCHING SCREENSHOT 1)
   void _showFilterBottomSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
@@ -1737,20 +1887,22 @@ class _HomeScreenState extends State<HomeScreen> {
             if (_filterPilgrimageType != 'Umrah') activeFiltersCount++;
             if (_filterDuration != null) activeFiltersCount++;
             if (_filterCategory != 'All') activeFiltersCount++;
-            if (_filterHaramDistance != null && _filterHaramDistance != 'Any') activeFiltersCount++;
+            if (_filterHaramDistance != null && _filterHaramDistance != 'Any') {
+              activeFiltersCount++;
+            }
 
             return Container(
               height: MediaQuery.of(context).size.height * 0.82,
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
               child: Column(
                 children: [
-                  // Title Bar
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: const [
-                          Icon(Icons.tune_rounded, color: Color(0xFF045435), size: 22),
+                      const Row(
+                        children: [
+                          Icon(Icons.tune_rounded,
+                              color: Color(0xFF045435), size: 22),
                           SizedBox(width: 8),
                           Text(
                             'Filter Packages',
@@ -1763,20 +1915,17 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
                       IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B)),
+                        icon: const Icon(Icons.close_rounded,
+                            color: Color(0xFF64748B)),
                         onPressed: () => Navigator.pop(context),
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 10),
-
-                  // Scrollable Filter Sections
                   Expanded(
                     child: ListView(
                       physics: const BouncingScrollPhysics(),
                       children: [
-                        // Section 1: Pilgrimage / Package Type
                         _buildFilterSectionHeader(
                           icon: Icons.mosque_outlined,
                           title: 'Pilgrimage Type',
@@ -1784,7 +1933,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 12),
                         Row(
                           children: [
-                            // Umrah Pill
                             Expanded(
                               child: InkWell(
                                 onTap: () {
@@ -1794,7 +1942,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 },
                                 borderRadius: BorderRadius.circular(30),
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 9),
                                   decoration: BoxDecoration(
                                     color: _filterPilgrimageType == 'Umrah'
                                         ? const Color(0xFF045435)
@@ -1806,48 +1955,27 @@ class _HomeScreenState extends State<HomeScreen> {
                                           : const Color(0xFFE2E8F0),
                                       width: 1.2,
                                     ),
-                                    boxShadow: _filterPilgrimageType == 'Umrah'
-                                        ? [
-                                            BoxShadow(
-                                              color: const Color(0xFF045435).withValues(alpha: 0.22),
-                                              blurRadius: 6,
-                                              offset: const Offset(0, 3),
-                                            ),
-                                          ]
-                                        : null,
                                   ),
                                   child: FittedBox(
                                     fit: BoxFit.scaleDown,
                                     child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisAlignment:
+                                      MainAxisAlignment.center,
                                       children: [
-                                        const Text('🕋', style: TextStyle(fontSize: 17)),
+                                        const Text('🕋',
+                                            style: TextStyle(fontSize: 17)),
                                         const SizedBox(width: 6),
                                         Text(
                                           'Umrah',
                                           style: TextStyle(
-                                            color: _filterPilgrimageType == 'Umrah'
+                                            color:
+                                            _filterPilgrimageType == 'Umrah'
                                                 ? Colors.white
                                                 : const Color(0xFF0F172A),
                                             fontSize: 14,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
-                                        if (_filterPilgrimageType == 'Umrah') ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.all(2),
-                                            decoration: const BoxDecoration(
-                                              color: Colors.white,
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: const Icon(
-                                              Icons.check,
-                                              size: 11,
-                                              color: Color(0xFF045435),
-                                            ),
-                                          ),
-                                        ],
                                       ],
                                     ),
                                   ),
@@ -1855,7 +1983,6 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ),
                             const SizedBox(width: 10),
-                            // Baghdad Ziyarat Pill
                             Expanded(
                               child: InkWell(
                                 onTap: () {
@@ -1865,60 +1992,42 @@ class _HomeScreenState extends State<HomeScreen> {
                                 },
                                 borderRadius: BorderRadius.circular(30),
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 9),
                                   decoration: BoxDecoration(
-                                    color: _filterPilgrimageType == 'Baghdad Ziyarat'
+                                    color: _filterPilgrimageType ==
+                                        'Baghdad Ziyarat'
                                         ? const Color(0xFF045435)
                                         : Colors.white,
                                     borderRadius: BorderRadius.circular(30),
                                     border: Border.all(
-                                      color: _filterPilgrimageType == 'Baghdad Ziyarat'
+                                      color: _filterPilgrimageType ==
+                                          'Baghdad Ziyarat'
                                           ? const Color(0xFF045435)
                                           : const Color(0xFFE2E8F0),
                                       width: 1.2,
                                     ),
-                                    boxShadow: _filterPilgrimageType == 'Baghdad Ziyarat'
-                                        ? [
-                                            BoxShadow(
-                                              color: const Color(0xFF045435).withValues(alpha: 0.22),
-                                              blurRadius: 6,
-                                              offset: const Offset(0, 3),
-                                            ),
-                                          ]
-                                        : null,
                                   ),
                                   child: FittedBox(
                                     fit: BoxFit.scaleDown,
                                     child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisAlignment:
+                                      MainAxisAlignment.center,
                                       children: [
-                                        const Text('🕌', style: TextStyle(fontSize: 17)),
+                                        const Text('🕌',
+                                            style: TextStyle(fontSize: 17)),
                                         const SizedBox(width: 6),
                                         Text(
                                           'Baghdad Ziyarat',
                                           style: TextStyle(
-                                            color: _filterPilgrimageType == 'Baghdad Ziyarat'
+                                            color: _filterPilgrimageType ==
+                                                'Baghdad Ziyarat'
                                                 ? Colors.white
                                                 : const Color(0xFF0F172A),
                                             fontSize: 13,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
-                                        if (_filterPilgrimageType == 'Baghdad Ziyarat') ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.all(2),
-                                            decoration: const BoxDecoration(
-                                              color: Colors.white,
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: const Icon(
-                                              Icons.check,
-                                              size: 11,
-                                              color: Color(0xFF045435),
-                                            ),
-                                          ),
-                                        ],
                                       ],
                                     ),
                                   ),
@@ -1927,10 +2036,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         ),
-
                         const SizedBox(height: 20),
-
-                        // Section 2: Destination & Duration
                         _buildFilterSectionHeader(
                           icon: Icons.calendar_month_outlined,
                           title: 'Destination & Duration',
@@ -1945,11 +2051,17 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        // Days Chips: 7D, 10D, 12D, 14D, 21D, 30D
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
-                            children: ['7D', '10D', '12D', '14D', '21D', '30D'].map((day) {
+                            children: const <String>[
+                              '7D',
+                              '10D',
+                              '12D',
+                              '14D',
+                              '21D',
+                              '30D',
+                            ].map((day) {
                               final isSel = _filterDuration == day;
                               return Padding(
                                 padding: const EdgeInsets.only(right: 8),
@@ -1961,18 +2073,25 @@ class _HomeScreenState extends State<HomeScreen> {
                                   },
                                   borderRadius: BorderRadius.circular(10),
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 7),
                                     decoration: BoxDecoration(
-                                      color: isSel ? const Color(0xFF045435) : Colors.white,
+                                      color: isSel
+                                          ? const Color(0xFF045435)
+                                          : Colors.white,
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
-                                        color: isSel ? const Color(0xFF045435) : const Color(0xFFCBD5E1),
+                                        color: isSel
+                                            ? const Color(0xFF045435)
+                                            : const Color(0xFFCBD5E1),
                                       ),
                                     ),
                                     child: Text(
                                       day,
                                       style: TextStyle(
-                                        color: isSel ? Colors.white : const Color(0xFF334155),
+                                        color: isSel
+                                            ? Colors.white
+                                            : const Color(0xFF334155),
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.bold,
                                       ),
@@ -1983,31 +2102,45 @@ class _HomeScreenState extends State<HomeScreen> {
                             }).toList(),
                           ),
                         ),
-
                         const SizedBox(height: 12),
-
-                        // Dropdowns Row: Makkah Stay & Madinah Stay
                         Row(
                           children: [
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('Makkah Stay', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                                  const Text('Makkah Stay',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF64748B))),
                                   const SizedBox(height: 4),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
                                     decoration: BoxDecoration(
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                                      border: Border.all(
+                                          color: const Color(0xFFCBD5E1)),
                                     ),
                                     child: DropdownButtonHideUnderline(
                                       child: DropdownButton<String>(
-                                        value: _filterMakkahStay ?? '6 Nights',
+                                        value: _filterMakkahStay ?? 'Any',
                                         isExpanded: true,
-                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                                        items: ['Any', '3 Nights', '5 Nights', '6 Nights', '7 Nights', '10 Nights']
-                                            .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF0F172A)),
+                                        items: const <String>[
+                                          'Any',
+                                          '3 Nights',
+                                          '5 Nights',
+                                          '6 Nights',
+                                          '7 Nights',
+                                          '10 Nights',
+                                        ]
+                                            .map((v) => DropdownMenuItem<String>(
+                                            value: v, child: Text(v)))
                                             .toList(),
                                         onChanged: (val) {
                                           setModalState(() {
@@ -2025,21 +2158,38 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('Madinah Stay', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                                  const Text('Madinah Stay',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF64748B))),
                                   const SizedBox(height: 4),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
                                     decoration: BoxDecoration(
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                                      border: Border.all(
+                                          color: const Color(0xFFCBD5E1)),
                                     ),
                                     child: DropdownButtonHideUnderline(
                                       child: DropdownButton<String>(
-                                        value: _filterMadinahStay ?? '6 Nights',
+                                        value: _filterMadinahStay ?? 'Any',
                                         isExpanded: true,
-                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                                        items: ['Any', '3 Nights', '5 Nights', '6 Nights', '7 Nights', '10 Nights']
-                                            .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF0F172A)),
+                                        items: const <String>[
+                                          'Any',
+                                          '3 Nights',
+                                          '5 Nights',
+                                          '6 Nights',
+                                          '7 Nights',
+                                          '10 Nights',
+                                        ]
+                                            .map((v) => DropdownMenuItem<String>(
+                                            value: v, child: Text(v)))
                                             .toList(),
                                         onChanged: (val) {
                                           setModalState(() {
@@ -2054,21 +2204,17 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         ),
-
                         const SizedBox(height: 20),
-
-                        // Section 2: Package Budget
                         _buildFilterSectionHeader(
                           icon: Icons.local_offer_outlined,
                           title: 'Package Budget',
                         ),
                         const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: const [
-                            Text('Price Range (Per Person)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
-                          ],
-                        ),
+                        const Text('Price Range (Per Person)',
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF334155))),
                         RangeSlider(
                           values: _filterPriceRange,
                           min: 20000,
@@ -2089,18 +2235,32 @@ class _HomeScreenState extends State<HomeScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('₹ ${_filterPriceRange.start.round()}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                            Text('₹ ${_filterPriceRange.end.round()}+', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                            Text('₹ ${_filterPriceRange.start.round()}',
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0F172A))),
+                            Text('₹ ${_filterPriceRange.end.round()}+',
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0F172A))),
                           ],
                         ),
                         const SizedBox(height: 12),
-                        // Category Pills: Economy, Standard, Premium, VIP
                         Row(
-                          children: ['Economy', 'Standard', 'Premium', 'VIP'].map((cat) {
-                            final isSel = _filterCategory == cat || _selectedFeaturedCategory == cat;
+                          children: const <String>[
+                            'Economy',
+                            'Standard',
+                            'Premium',
+                            'VIP',
+                          ].map((cat) {
+                            final isSel = _filterCategory == cat ||
+                                _selectedFeaturedCategory == cat;
                             return Expanded(
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 3),
+                                padding:
+                                const EdgeInsets.symmetric(horizontal: 3),
                                 child: InkWell(
                                   onTap: () {
                                     setModalState(() {
@@ -2110,19 +2270,26 @@ class _HomeScreenState extends State<HomeScreen> {
                                   },
                                   borderRadius: BorderRadius.circular(10),
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    padding:
+                                    const EdgeInsets.symmetric(vertical: 8),
                                     alignment: Alignment.center,
                                     decoration: BoxDecoration(
-                                      color: isSel ? const Color(0xFF045435) : Colors.white,
+                                      color: isSel
+                                          ? const Color(0xFF045435)
+                                          : Colors.white,
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
-                                        color: isSel ? const Color(0xFF045435) : const Color(0xFFCBD5E1),
+                                        color: isSel
+                                            ? const Color(0xFF045435)
+                                            : const Color(0xFFCBD5E1),
                                       ),
                                     ),
                                     child: Text(
                                       cat,
                                       style: TextStyle(
-                                        color: isSel ? Colors.white : const Color(0xFF334155),
+                                        color: isSel
+                                            ? Colors.white
+                                            : const Color(0xFF334155),
                                         fontSize: 12,
                                         fontWeight: FontWeight.bold,
                                       ),
@@ -2133,39 +2300,28 @@ class _HomeScreenState extends State<HomeScreen> {
                             );
                           }).toList(),
                         ),
-
                         const SizedBox(height: 20),
-
-                        // Section 3: Distance from Haram
                         _buildFilterSectionHeader(
                           icon: Icons.location_on_outlined,
                           title: 'Distance from Haram',
                         ),
                         const SizedBox(height: 12),
-                        const Text(
-                          'Makkah & Madinah Distance',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF334155),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-
-                        // Quick Select Distance Buttons
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
-                          children: [
+                          children: const <String>[
                             'Nearest (< 200m)',
                             'Walking (< 500m)',
                             'Shuttle Service',
                             'Any Distance',
                           ].map((opt) {
                             final isSel = (_filterHaramDistanceOption == opt) ||
-                                (opt == 'Nearest (< 200m)' && _filterHaramDistance == 'Up to 100 m') ||
-                                (opt == 'Walking (< 500m)' && _filterHaramDistance == 'Up to 500 m') ||
-                                (opt == 'Any Distance' && _filterHaramDistance == 'Any');
+                                (opt == 'Nearest (< 200m)' &&
+                                    _filterHaramDistance == 'Up to 100 m') ||
+                                (opt == 'Walking (< 500m)' &&
+                                    _filterHaramDistance == 'Up to 500 m') ||
+                                (opt == 'Any Distance' &&
+                                    _filterHaramDistance == 'Any');
 
                             return InkWell(
                               onTap: () {
@@ -2211,73 +2367,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             );
                           }).toList(),
                         ),
-
-                        const SizedBox(height: 12),
-
-                        // Distance Selection Dropdown (Overflow Protected)
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: Text(
-                                'Select Maximum Distance',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF334155),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                    color: const Color(0xFFCBD5E1)),
-                              ),
-                              child: DropdownButtonHideUnderline(
-                                child: DropdownButton<String>(
-                                  value: _filterHaramDistance ?? 'Up to 100 m',
-                                  style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFF0F172A)),
-                                  items: [
-                                    'Any',
-                                    'Up to 100 m',
-                                    'Up to 300 m',
-                                    'Up to 500 m',
-                                    'Up to 1000 m'
-                                  ]
-                                      .map((v) => DropdownMenuItem(
-                                          value: v, child: Text(v)))
-                                      .toList(),
-                                  onChanged: (val) {
-                                    setModalState(() {
-                                      _filterHaramDistance = val;
-                                      if (val == 'Up to 100 m') {
-                                        _filterHaramDistanceOption = 'Nearest (< 200m)';
-                                      } else if (val == 'Up to 500 m') {
-                                        _filterHaramDistanceOption = 'Walking (< 500m)';
-                                      } else if (val == 'Any') {
-                                        _filterHaramDistanceOption = 'Any Distance';
-                                      }
-                                    });
-                                  },
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-
                         const SizedBox(height: 20),
                       ],
                     ),
                   ),
-
-                  // Bottom Action Bar: Apply Filters (X) & Clear All (Overflow Protected)
                   Row(
                     children: [
                       Expanded(
@@ -2287,7 +2380,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: ElevatedButton(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF045435),
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              padding:
+                              const EdgeInsets.symmetric(horizontal: 8),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
                               ),
@@ -2295,6 +2389,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             onPressed: () {
                               setState(() {});
                               Navigator.pop(context);
+                              _loadLiveFeaturedPackages();
                             },
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -2317,8 +2412,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           height: 48,
                           child: OutlinedButton(
                             style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                              side: const BorderSide(color: Color(0xFF045435), width: 1.2),
+                              padding:
+                              const EdgeInsets.symmetric(horizontal: 8),
+                              side: const BorderSide(
+                                  color: Color(0xFF045435), width: 1.2),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
                               ),
@@ -2327,9 +2424,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               setModalState(() {
                                 _filterPilgrimageType = 'Umrah';
                                 _filterDuration = null;
-                                _filterMakkahStay = '6 Nights';
-                                _filterMadinahStay = '6 Nights';
-                                _filterPriceRange = const RangeValues(20000, 250000);
+                                _filterMakkahStay = 'Any';
+                                _filterMadinahStay = 'Any';
+                                _filterPriceRange =
+                                const RangeValues(20000, 250000);
                                 _filterCategory = 'All';
                                 _selectedFeaturedCategory = 'All';
                                 _filterHaramDistance = 'Any';
@@ -2359,7 +2457,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // SORT PACKAGES MODAL (MATCHING SCREENSHOT 2)
   void _showSortBottomSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
@@ -2369,7 +2466,7 @@ class _HomeScreenState extends State<HomeScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (context) {
-        final sortOptions = [
+        final List<JsonMap> sortOptions = const <JsonMap>[
           {
             'label': 'Recommended for you',
             'icon': Icons.verified_outlined,
@@ -2408,13 +2505,13 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Title Bar
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: const [
-                          Icon(Icons.swap_vert_rounded, color: Color(0xFF045435), size: 24),
+                      const Row(
+                        children: [
+                          Icon(Icons.swap_vert_rounded,
+                              color: Color(0xFF045435), size: 24),
                           SizedBox(width: 8),
                           Text(
                             'Sort Packages',
@@ -2427,15 +2524,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
                       IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B)),
+                        icon: const Icon(Icons.close_rounded,
+                            color: Color(0xFF64748B)),
                         onPressed: () => Navigator.pop(context),
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 10),
-
-                  // Options List (Scrollable & Overflow Protected)
                   Expanded(
                     child: ListView(
                       physics: const BouncingScrollPhysics(),
@@ -2455,9 +2550,12 @@ class _HomeScreenState extends State<HomeScreen> {
                             borderRadius: BorderRadius.circular(14),
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 200),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 12),
                               decoration: BoxDecoration(
-                                color: isSelected ? const Color(0xFFE6F4EA) : Colors.transparent,
+                                color: isSelected
+                                    ? const Color(0xFFE6F4EA)
+                                    : Colors.transparent,
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               child: Row(
@@ -2465,7 +2563,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                   Icon(
                                     icon,
                                     size: 21,
-                                    color: isSelected ? const Color(0xFF045435) : const Color(0xFF475569),
+                                    color: isSelected
+                                        ? const Color(0xFF045435)
+                                        : const Color(0xFF475569),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -2473,8 +2573,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                       label,
                                       style: TextStyle(
                                         fontSize: 14,
-                                        fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
-                                        color: isSelected ? const Color(0xFF045435) : const Color(0xFF1E293B),
+                                        fontWeight: isSelected
+                                            ? FontWeight.w900
+                                            : FontWeight.w600,
+                                        color: isSelected
+                                            ? const Color(0xFF045435)
+                                            : const Color(0xFF1E293B),
                                       ),
                                     ),
                                   ),
@@ -2492,10 +2596,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       }).toList(),
                     ),
                   ),
-
                   const SizedBox(height: 12),
-
-                  // Apply Sort Button
                   SizedBox(
                     width: double.infinity,
                     height: 48,
@@ -2529,7 +2630,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildFilterSectionHeader({required IconData icon, required String title}) {
+  Widget _buildFilterSectionHeader(
+      {required IconData icon, required String title}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
@@ -2562,11 +2664,11 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context) {
         return Container(
           padding: const EdgeInsets.all(16),
-          child: Column(
+          child: const Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Notifications (3)',
                 style: TextStyle(
                   fontSize: 18,
@@ -2574,21 +2676,21 @@ class _HomeScreenState extends State<HomeScreen> {
                   color: AppColors.textPrimary,
                 ),
               ),
-              const SizedBox(height: 12),
+              SizedBox(height: 12),
               ListTile(
-                leading: const Icon(Icons.local_offer, color: AppColors.royalGold),
-                title: const Text('15% Off Ramadan Early Packages!'),
-                subtitle: const Text('2 hours ago'),
+                leading: Icon(Icons.local_offer, color: AppColors.royalGold),
+                title: Text('15% Off Ramadan Early Packages!'),
+                subtitle: Text('2 hours ago'),
               ),
               ListTile(
-                leading: const Icon(Icons.flight_takeoff, color: AppColors.primary),
-                title: const Text('Flight departure time update available'),
-                subtitle: const Text('1 day ago'),
+                leading: Icon(Icons.flight_takeoff, color: AppColors.primary),
+                title: Text('Flight departure time update available'),
+                subtitle: Text('1 day ago'),
               ),
               ListTile(
-                leading: const Icon(Icons.card_giftcard, color: AppColors.royalGold),
-                title: const Text('Complimentary Ziyarat added to your list'),
-                subtitle: const Text('2 days ago'),
+                leading: Icon(Icons.card_giftcard, color: AppColors.royalGold),
+                title: Text('Complimentary Ziyarat added to your list'),
+                subtitle: Text('2 days ago'),
               ),
             ],
           ),

@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_buttons.dart';
-import '../../widgets/umrah_app_bar.dart';
+
+typedef JsonMap = Map<String, dynamic>;
+typedef ColorSchemeMap = Map<String, Color>;
 
 class AgentEnquiriesScreen extends StatefulWidget {
-  final Map<String, dynamic>? userData;
+  final JsonMap? userData;
 
   const AgentEnquiriesScreen({
     super.key,
@@ -22,15 +25,16 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
 
-  List<Map<String, dynamic>> _activePackages = [];
+  List<JsonMap> _activePackages = <JsonMap>[];
   String _selectedPackageTitle = 'All';
 
-  List<Map<String, dynamic>> _allEnquiries = [];
-  Map<int, String> _selectedReasonsMap = {};
-  Map<int, String> _scheduledCallBackMap = {};
-  Map<int, bool> _isUpdatingMap = {};
+  List<JsonMap> _allEnquiries = <JsonMap>[];
+  Map<int, String> _selectedReasonsMap = <int, String>{};
+  Map<int, String> _scheduledCallBackDisplayMap = <int, String>{};
+  Map<int, String> _scheduledCallBackSqlMap = <int, String>{};
+  Map<int, bool> _isUpdatingMap = <int, bool>{};
 
-  final List<String> _presetReasons = const [
+  final List<String> _presetReasons = const <String>[
     'Select',
     'Call Back Request',
     'Customer is Busy',
@@ -38,36 +42,36 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     'Move to Lead',
   ];
 
-  Map<String, Color> _getReasonColorScheme(String reason) {
+  ColorSchemeMap _getReasonColorScheme(String reason) {
     switch (reason) {
       case 'Call Back Request':
-        return {
-          'bg': const Color(0xFFF3E8FF), // Soft Purple Tint
+        return <String, Color>{
+          'bg': const Color(0xFFF3E8FF),
           'border': const Color(0xFFC084FC),
           'text': const Color(0xFF6B21A8),
         };
       case 'Customer is Busy':
-        return {
-          'bg': const Color(0xFFFEF3C7), // Soft Yellow Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFEF3C7),
           'border': const Color(0xFFFDE68A),
           'text': const Color(0xFFB45309),
         };
       case 'Not Interested':
-        return {
-          'bg': const Color(0xFFFEE2E2), // Soft Red Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFEE2E2),
           'border': const Color(0xFFFCA5A5),
           'text': const Color(0xFFB91C1C),
         };
       case 'Move to Lead':
-        return {
-          'bg': const Color(0xFFDCFCE7), // Soft Green Tint
+        return <String, Color>{
+          'bg': const Color(0xFFDCFCE7),
           'border': const Color(0xFF86EFAC),
           'text': const Color(0xFF15803D),
         };
       case 'Select':
       default:
-        return {
-          'bg': const Color(0xFFF1F5F9), // Soft Slate Gray
+        return <String, Color>{
+          'bg': const Color(0xFFF1F5F9),
           'border': const Color(0xFFCBD5E1),
           'text': const Color(0xFF475569),
         };
@@ -86,126 +90,209 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     super.dispose();
   }
 
+  String _normalizeWhatsAppDigits(String? rawMobile) {
+    final digitsOnly =
+    (rawMobile ?? '').replaceAll(RegExp(r'[^0-9]'), '').trim();
+    if (digitsOnly.isEmpty) return '';
+    if (digitsOnly.length == 10) return '91$digitsOnly';
+    if (digitsOnly.length == 11 && digitsOnly.startsWith('0')) {
+      return '91${digitsOnly.substring(1)}';
+    }
+    return digitsOnly;
+  }
+
+  String _formatCompactMobileNoSpaces(String? rawMobile) {
+    final waDigits = _normalizeWhatsAppDigits(rawMobile);
+    return waDigits.isEmpty ? '—' : '+$waDigits';
+  }
+
+  String _dbSubstateToUiReason(String dbStatus, String dbSubstate) {
+    final sub = dbSubstate.trim().toLowerCase();
+    final st = dbStatus.trim().toLowerCase();
+    if (sub == 'call_back_request' || sub == 'call back request') {
+      return 'Call Back Request';
+    }
+    if (sub == 'customer_busy' || sub == 'customer is busy') {
+      return 'Customer is Busy';
+    }
+    if (sub == 'moved_to_lead' || sub == 'move to lead') {
+      return 'Move to Lead';
+    }
+    if (sub == 'not_interested' || sub == 'not interested' || st == 'closed') {
+      return 'Not Interested';
+    }
+    return 'Select';
+  }
+
+  String _uiReasonToDbSubstate(String uiReason) {
+    switch (uiReason) {
+      case 'Call Back Request':
+        return 'Call_Back_Request';
+      case 'Customer is Busy':
+        return 'Customer_Busy';
+      case 'Not Interested':
+        return 'Not_Interested';
+      case 'Move to Lead':
+        return 'Moved_To_Lead';
+      default:
+        return 'New';
+    }
+  }
+
+  String _formatDbTimestamp(String? rawIso) {
+    if (rawIso == null || rawIso.trim().isEmpty || rawIso == 'null') {
+      return 'Just now';
+    }
+    final parsed = DateTime.tryParse(rawIso.replaceFirst(' ', 'T'));
+    if (parsed == null) return rawIso;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final targetDay = DateTime(parsed.year, parsed.month, parsed.day);
+    final diffDays = today.difference(targetDay).inDays;
+
+    final hour12 = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
+    final amPm = parsed.hour >= 12 ? 'PM' : 'AM';
+    final minStr = parsed.minute.toString().padLeft(2, '0');
+    final timePart = '$hour12:$minStr $amPm';
+
+    if (diffDays == 0) return 'Today, $timePart';
+    if (diffDays == 1) return 'Yesterday, $timePart';
+
+    const List<String> months = <String>[
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    return '${parsed.day} ${months[parsed.month - 1]} ${parsed.year}, $timePart';
+  }
+
+  JsonMap _normalizeEnquiryRow(JsonMap raw) {
+    final eid = int.tryParse('${raw['enquiry_id'] ?? raw['id'] ?? 0}') ?? 0;
+    final code =
+    (raw['enquiry_code'] ?? (eid > 0 ? 'ENQ${10000 + eid}' : 'ENQ'))
+        .toString();
+    final pilgrimName =
+    (raw['pilgrim_name'] ?? raw['user_name'] ?? 'Pilgrim')
+        .toString()
+        .trim();
+
+    final rawMobile = (raw['mobile'] ?? '').toString();
+    final whatsappDigits = _normalizeWhatsAppDigits(rawMobile);
+    final formattedMobileNoSpace = _formatCompactMobileNoSpaces(rawMobile);
+
+    final pkgName =
+    (raw['pkg_name'] ?? raw['raw_package_name'] ?? 'Umrah Package')
+        .toString()
+        .trim();
+    final duration = int.tryParse('${raw['trip_duration'] ?? 0}') ?? 0;
+    final packageTitle = duration > 0 ? '$pkgName – $duration Days' : pkgName;
+
+    final seats =
+        int.tryParse('${raw['seats_interested'] ?? raw['adults_count'] ?? 1}') ??
+            1;
+    final pkgPrice = double.tryParse('${raw['package_price'] ?? 0}') ?? 0;
+    final notes = (raw['agent_notes'] ?? raw['message'] ?? '').toString().trim();
+
+    String detailsSummary;
+    if (notes.isNotEmpty && notes.toLowerCase() != 'null') {
+      detailsSummary = '$seats Seat${seats > 1 ? 's' : ''} • $notes';
+    } else if (pkgPrice > 0) {
+      detailsSummary =
+      '$seats Seat${seats > 1 ? 's' : ''} Interested • Est. ₹${(pkgPrice * seats).toInt()}';
+    } else {
+      detailsSummary = '$seats Seat${seats > 1 ? 's' : ''} Interested';
+    }
+
+    final dbStatus = (raw['status'] ?? 'Active').toString();
+    final dbSubstate = (raw['substate'] ?? 'New').toString();
+    final uiReason = _dbSubstateToUiReason(dbStatus, dbSubstate);
+
+    return <String, dynamic>{
+      ...raw,
+      'enquiry_id': eid,
+      'id': eid,
+      'enquiry_code': code,
+      'pilgrim_name': pilgrimName.isEmpty ? 'Pilgrim' : pilgrimName,
+      'whatsapp_digits': whatsappDigits,
+      'mobile': formattedMobileNoSpace,
+      'raw_package_name': pkgName,
+      'package_title': packageTitle,
+      'seats_interested': seats,
+      'details_text': detailsSummary,
+      'time_text': _formatDbTimestamp(raw['created_at']?.toString()),
+      'city_display':
+      (raw['city'] ?? raw['dept_city'] ?? 'Unspecified').toString(),
+      'db_status': dbStatus,
+      'db_substate': dbSubstate,
+      'ui_reason': uiReason,
+    };
+  }
+
   Future<void> _loadDataFromDb() async {
     setState(() => _isLoading = true);
-    final agencyId =
-        int.tryParse(widget.userData?['agency_id']?.toString() ?? '1') ?? 1;
 
     try {
-      // 1. Fetch Active Packages for Agency
-      final pkgs = await ApiService.fetchPackages(agencyId: agencyId);
-      final activePkgs = pkgs
-          .where((p) => p is Map<String, dynamic>)
-          .cast<Map<String, dynamic>>()
-          .toList();
+      final rawPkgs = await ApiService.fetchAgentOwnPackages();
+      final rawEnquiries = await ApiService.fetchEnquiries();
 
-      // 2. Fetch Enquiries for Agency
-      final enquiries = await ApiService.fetchEnquiries(agencyId: agencyId);
-      final rawEnquiriesList = enquiries
-          .where((e) => e is Map<String, dynamic>)
-          .cast<Map<String, dynamic>>()
-          .toList();
-
-      // If DB returns empty list or offline, fallback to preset seed enquiries matching screenshot
-      final finalEnquiriesList = rawEnquiriesList.isNotEmpty
-          ? rawEnquiriesList
-          : [
-              {
-                'id': 101,
-                'pilgrim_name': 'Ahsan Ali',
-                'mobile': '+91 98765 43210',
-                'time_text': 'Today, 10:24 AM',
-                'package_title': 'package name dfg – 12 Days',
-                'raw_package_name': 'package name dfg',
-                'adults_count': 2,
-                'children_count': 1,
-                'message': 'Travel in Jan 2027, hotel near Haram',
-                'status': 'Call Back Request',
-              },
-              {
-                'id': 102,
-                'pilgrim_name': 'Suhail Farooq',
-                'mobile': '+91 91234 56789',
-                'time_text': 'Today, 09:58 AM',
-                'package_title': 'package name dfg – 12 Days',
-                'raw_package_name': 'package name dfg',
-                'adults_count': 4,
-                'children_count': 0,
-                'message': 'Requires 4-star hotel close to Madinah Haram',
-                'status': 'Customer is Busy',
-              },
-              {
-                'id': 103,
-                'pilgrim_name': 'Rashid Khan',
-                'mobile': '+91 99887 76655',
-                'time_text': 'Yesterday, 04:15 PM',
-                'package_title': 'package name abc – 15 Days',
-                'raw_package_name': 'package name abc',
-                'adults_count': 2,
-                'children_count': 2,
-                'message': 'Inquiring about October 2026 group flight dates',
-                'status': 'Move to Lead',
-              },
-              {
-                'id': 104,
-                'pilgrim_name': 'Zaid Shaikh',
-                'mobile': '+91 97766 55443',
-                'time_text': 'Yesterday, 01:30 PM',
-                'package_title': 'package name hjk – 20 Days',
-                'raw_package_name': 'package name hjk',
-                'adults_count': 1,
-                'children_count': 0,
-                'message': 'Looking for single private room pricing',
-                'status': 'Not Interested',
-              },
-            ];
-
-      final Map<int, String> reasons = {};
-      for (final e in finalEnquiriesList) {
-        final id = int.tryParse(e['id']?.toString() ?? '0') ?? 0;
-        final currentStatus = e['status']?.toString() ?? 'Call Back Request';
-        reasons[id] = _presetReasons.contains(currentStatus)
-            ? currentStatus
-            : 'Call Back Request';
+      final List<JsonMap> activePkgs =
+      rawPkgs.map((p) => JsonMap.from(p)).toList();
+      final List<JsonMap> normalizedList = <JsonMap>[];
+      for (final e in rawEnquiries) {
+        if (e is Map) {
+          normalizedList.add(_normalizeEnquiryRow(JsonMap.from(e)));
+        }
       }
 
-      if (mounted) {
-        setState(() {
-          _activePackages = activePkgs;
-          _allEnquiries = finalEnquiriesList;
-          _selectedReasonsMap = reasons;
-          _isLoading = false;
-        });
+      final Map<int, String> reasons = <int, String>{};
+      final Map<int, String> callbackDisplay = <int, String>{};
+
+      for (final e in normalizedList) {
+        final id = e['enquiry_id'] as int;
+        reasons[id] = e['ui_reason'] as String;
+        final rawCb = (e['call_scheduled_on'] ?? '').toString().trim();
+        if (rawCb.isNotEmpty && rawCb.toLowerCase() != 'null') {
+          callbackDisplay[id] = _formatDbTimestamp(rawCb);
+        }
       }
+
+      if (!mounted) return;
+      setState(() {
+        _activePackages = activePkgs;
+        _allEnquiries = normalizedList;
+        _selectedReasonsMap = reasons;
+        _scheduledCallBackDisplayMap = callbackDisplay;
+        _isLoading = false;
+      });
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  List<Map<String, dynamic>> get _filteredEnquiries {
+  List<JsonMap> get _filteredEnquiries {
     final query = _searchController.text.trim().toLowerCase();
+    final queryDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
 
     return _allEnquiries.where((e) {
-      final pkgName = (e['raw_package_name'] ?? e['package_title'] ?? '')
-          .toString()
-          .toLowerCase();
-      final pilgrimName =
-          (e['pilgrim_name'] ?? '').toString().toLowerCase();
-      final mobile = (e['mobile'] ?? '').toString().toLowerCase();
+      final pkgName = (e['raw_package_name'] ?? '').toString().toLowerCase();
+      final pilgrimName = (e['pilgrim_name'] ?? '').toString().toLowerCase();
+      final mobileDigits = (e['whatsapp_digits'] ?? '').toString();
+      final code = (e['enquiry_code'] ?? '').toString().toLowerCase();
 
       final matchesPackage = _selectedPackageTitle == 'All' ||
+          pkgName == _selectedPackageTitle.toLowerCase() ||
           pkgName.contains(_selectedPackageTitle.toLowerCase());
 
       final matchesQuery = query.isEmpty ||
           pilgrimName.contains(query) ||
-          mobile.contains(query);
+          code.contains(query) ||
+          (queryDigits.isNotEmpty && mobileDigits.contains(queryDigits));
 
       return matchesPackage && matchesQuery;
     }).toList();
   }
 
-  // Calculate 4 summary metrics for filtered enquiries
-  Map<String, dynamic> get _calculatedMetrics {
+  JsonMap get _calculatedMetrics {
     final list = _filteredEnquiries;
     final total = list.length;
 
@@ -214,29 +301,28 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     int countClose = 0;
 
     for (final e in list) {
-      final status = (e['status'] ?? 'Call Back Request').toString();
-      if (status == 'New' || status == 'Call Back Request') {
-        countNew++;
-      } else if (status == 'Customer is Busy' ||
-          status == 'Move to Lead' ||
-          status == 'Follow Up') {
-        countFollowUp++;
-      } else if (status == 'Not Interested' ||
-          status == 'Closed' ||
-          status == 'Converted') {
+      final dbStatus = (e['db_status'] ?? 'Active').toString().toLowerCase();
+      final dbSub = (e['db_substate'] ?? 'New').toString().toLowerCase();
+
+      if (dbStatus == 'closed' ||
+          dbSub == 'not_interested' ||
+          dbSub == 'moved_to_lead') {
         countClose++;
-      } else {
+      } else if (dbSub == 'call_back_request' || dbSub == 'customer_busy') {
         countFollowUp++;
+      } else {
+        countNew++;
       }
     }
 
-    final newPct = total > 0 ? (countNew / total * 100).toStringAsFixed(1) : '0.0';
+    final newPct =
+    total > 0 ? (countNew / total * 100).toStringAsFixed(1) : '0.0';
     final followPct =
-        total > 0 ? (countFollowUp / total * 100).toStringAsFixed(1) : '0.0';
+    total > 0 ? (countFollowUp / total * 100).toStringAsFixed(1) : '0.0';
     final closePct =
-        total > 0 ? (countClose / total * 100).toStringAsFixed(1) : '0.0';
+    total > 0 ? (countClose / total * 100).toStringAsFixed(1) : '0.0';
 
-    return {
+    return <String, dynamic>{
       'total': total,
       'new': countNew,
       'newPct': newPct,
@@ -245,6 +331,48 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       'close': countClose,
       'closePct': closePct,
     };
+  }
+
+  Future<void> _launchPhoneCall(
+      String whatsappDigits, String pilgrimName) async {
+    final cleanDigits = _normalizeWhatsAppDigits(whatsappDigits);
+    if (cleanDigits.isEmpty) return;
+
+    final dialNumber = '+$cleanDigits';
+    final uri = Uri.parse('tel:$dialNumber');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Dialing $pilgrimName ($dialNumber)...')),
+      );
+    }
+  }
+
+  Future<void> _launchWhatsAppChat(
+      String whatsappDigits,
+      String pilgrimName,
+      String pkgTitle,
+      ) async {
+    final cleanNoSpaceNumber = _normalizeWhatsAppDigits(whatsappDigits);
+    if (cleanNoSpaceNumber.isEmpty) return;
+
+    final greeting = Uri.encodeComponent(
+      'Assalamu Alaikum $pilgrimName, reaching out regarding your UmrahaGo enquiry for "$pkgTitle".',
+    );
+
+    final nativeWaUri = Uri.parse(
+      'whatsapp://send?phone=$cleanNoSpaceNumber&text=$greeting',
+    );
+    if (await canLaunchUrl(nativeWaUri)) {
+      await launchUrl(nativeWaUri, mode: LaunchMode.externalApplication);
+      return;
+    }
+
+    final webWaUri = Uri.parse(
+      'https://wa.me/$cleanNoSpaceNumber?text=$greeting',
+    );
+    await launchUrl(webWaUri, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _openCallBackDateTimePicker(int enquiryId) async {
@@ -258,7 +386,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
         return Theme(
           data: Theme.of(context).copyWith(
             colorScheme: const ColorScheme.light(
-              primary: Color(0xFF064E3B), // Deep Emerald
+              primary: Color(0xFF064E3B),
               onPrimary: Colors.white,
               onSurface: Color(0xFF0F172A),
             ),
@@ -268,9 +396,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       },
     );
 
-    if (pickedDate == null) return;
-
-    if (!mounted) return;
+    if (pickedDate == null || !mounted) return;
 
     final pickedTime = await showTimePicker(
       context: context,
@@ -292,94 +418,114 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     if (pickedTime == null) return;
 
     final formattedHour =
-        pickedTime.hourOfPeriod == 0 ? 12 : pickedTime.hourOfPeriod;
+    pickedTime.hourOfPeriod == 0 ? 12 : pickedTime.hourOfPeriod;
     final period = pickedTime.period == DayPeriod.am ? 'AM' : 'PM';
     final minuteStr = pickedTime.minute.toString().padLeft(2, '0');
 
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec'
+    const List<String> months = <String>[
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
-    final monthStr = months[pickedDate.month - 1];
+    final displayString =
+        '${pickedDate.day} ${months[pickedDate.month - 1]} ${pickedDate.year} at $formattedHour:$minuteStr $period';
 
-    final formattedString =
-        '${pickedDate.day} $monthStr ${pickedDate.year} at $formattedHour:$minuteStr $period';
+    final sqlDate =
+        '${pickedDate.year.toString().padLeft(4, '0')}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')} '
+        '${pickedTime.hour.toString().padLeft(2, '0')}:${pickedTime.minute.toString().padLeft(2, '0')}:00';
 
     setState(() {
       _selectedReasonsMap[enquiryId] = 'Call Back Request';
-      _scheduledCallBackMap[enquiryId] = formattedString;
+      _scheduledCallBackDisplayMap[enquiryId] = displayString;
+      _scheduledCallBackSqlMap[enquiryId] = sqlDate;
     });
   }
 
-  Future<void> _handleReasonSubmit(int enquiryId) async {
-    final selectedReason = _selectedReasonsMap[enquiryId] ?? 'Call Back Request';
+  Future<void> _handleReasonSubmit(JsonMap enquiry) async {
+    final enquiryId = enquiry['enquiry_id'] as int;
+    final selectedReason = _selectedReasonsMap[enquiryId] ?? 'Select';
+
+    if (selectedReason == 'Select') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFB45309),
+          content: Text('Please select an action from the dropdown first.'),
+        ),
+      );
+      return;
+    }
+
+    if ((enquiry['db_substate'] ?? '').toString().toLowerCase() ==
+        'moved_to_lead' &&
+        selectedReason == 'Move to Lead') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFF064E3B),
+          content: Text('This enquiry has already been converted to a Lead.'),
+        ),
+      );
+      return;
+    }
 
     setState(() => _isUpdatingMap[enquiryId] = true);
 
-    final success = await ApiService.updateEnquiryStatus(enquiryId, selectedReason);
+    bool ok = false;
+    String toastMessage = 'Enquiry updated to "$selectedReason"';
 
-    if (mounted) {
-      setState(() {
-        _isUpdatingMap[enquiryId] = false;
-        // Update local status in state for instant UI update
-        final idx = _allEnquiries.indexWhere((e) => e['id'] == enquiryId);
-        if (idx != -1) {
-          _allEnquiries[idx]['status'] = selectedReason;
-        }
-      });
+    if (selectedReason == 'Move to Lead') {
+      final seats = int.tryParse('${enquiry['seats_interested'] ?? 1}') ?? 1;
+      final res = await ApiService.convertEnquiryToLead(
+        enquiryId,
+        seatsCount: seats,
+      );
+      ok = res != null && res['success'] == true;
+      if (ok) {
+        final leadCode = (res['lead_code'] ?? 'Lead').toString();
+        toastMessage =
+        'Converted to $leadCode! View it in your Leads pipeline.';
+      }
+    } else {
+      final dbSubstate = _uiReasonToDbSubstate(selectedReason);
+      final sqlCallback = _scheduledCallBackSqlMap[enquiryId];
+      ok = await ApiService.updateEnquiryStatus(
+        enquiryId,
+        dbSubstate,
+        callScheduledOn:
+        selectedReason == 'Call Back Request' ? sqlCallback : null,
+      );
+    }
 
+    if (!mounted) return;
+    setState(() => _isUpdatingMap[enquiryId] = false);
+
+    if (ok) {
+      await _loadDataFromDb();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF064E3B),
           behavior: SnackBarBehavior.floating,
           content: Row(
             children: [
-              const Icon(Icons.check_circle_rounded, color: Color(0xFFD4AF37), size: 20),
+              const Icon(Icons.check_circle_rounded,
+                  color: Color(0xFFD4AF37), size: 20),
               const SizedBox(width: 8),
-              Expanded(
-                child: Text('Enquiry status updated to "$selectedReason"'),
-              ),
+              Expanded(child: Text(toastMessage)),
             ],
           ),
         ),
       );
-    }
-  }
-
-  Widget _buildAgentAvatarTile() {
-    final firstName = widget.userData?['first_name']?.toString() ?? '';
-    final agentInitials = firstName.isNotEmpty
-        ? firstName.substring(0, 1).toUpperCase()
-        : 'IS';
-
-    return Container(
-      width: 34,
-      height: 34,
-      decoration: const BoxDecoration(
-        color: Color(0xFF064E3B),
-        shape: BoxShape.circle,
-      ),
-      child: Center(
-        child: Text(
-          agentInitials,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(
+            ApiService.lastError.isNotEmpty
+                ? ApiService.lastError
+                : 'Could not update enquiry. Please check server connection.',
           ),
         ),
-      ),
-    );
+      );
+    }
   }
 
   @override
@@ -391,99 +537,118 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Top Header: Back Arrow + Enquiries (count) + Search & Notification Bell
-            _buildTopHeader(),
-
-            // Main Body Content
+            _buildTopHeader(metrics['new'] as int),
             Expanded(
               child: _isLoading
                   ? const Center(
-                      child: CircularProgressIndicator(color: AppColors.primary),
-                    )
-                  : SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Search Bar TextField (Toggled by Search Button)
-                          if (_isSearching) ...[
-                            TextField(
-                              controller: _searchController,
-                              onChanged: (_) => setState(() {}),
-                              decoration: InputDecoration(
-                                hintText: 'Search enquiry by name or mobile...',
-                                prefixIcon: const Icon(Icons.search, color: AppColors.primary),
-                                suffixIcon: IconButton(
-                                  icon: const Icon(Icons.clear, color: Colors.grey),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _isSearching = false);
-                                  },
-                                ),
-                                filled: true,
-                                fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                  borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                                ),
-                              ),
+                child:
+                CircularProgressIndicator(color: AppColors.primary),
+              )
+                  : RefreshIndicator(
+                color: AppColors.primary,
+                onRefresh: _loadDataFromDb,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_isSearching) ...[
+                        TextField(
+                          controller: _searchController,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            hintText:
+                            'Search by ENQ ID, pilgrim name or mobile...',
+                            prefixIcon: const Icon(Icons.search,
+                                color: AppColors.primary),
+                            suffixIcon: IconButton(
+                              icon: const Icon(Icons.clear,
+                                  color: Colors.grey),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _isSearching = false);
+                              },
                             ),
-                            const SizedBox(height: 12),
-                          ],
+                            filled: true,
+                            fillColor: Colors.white,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 10),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: const BorderSide(
+                                  color: Color(0xFFCBD5E1)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
 
-                          // 2. Package Name Dropdown Filter Row
-                          _buildPackageDropdownRow(),
+                      _buildPackageDropdownRow(),
+                      const SizedBox(height: 12),
 
-                          const SizedBox(height: 12),
+                      if (_selectedPackageTitle != 'All') ...[
+                        _buildSelectedPackageBanner(),
+                        const SizedBox(height: 14),
+                      ],
 
-                          // 3. Selected Package Banner (Makkah Graphic Overlay)
-                          if (_selectedPackageTitle != 'All')
-                            _buildSelectedPackageBanner(),
+                      _buildSummaryMetricCards(metrics),
+                      const SizedBox(height: 18),
 
-                          const SizedBox(height: 14),
-
-                          // 4. Summary Metric Cards (Total, New, Follow Up, Close)
-                          _buildSummaryMetricCards(metrics),
-
-                          const SizedBox(height: 18),
-
-                          // 5. Enquiry Lead Cards List
-                          if (_filteredEnquiries.isEmpty)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(24),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                      if (_filteredEnquiries.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(28),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                                color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            children: [
+                              const Icon(Icons.inbox_outlined,
+                                  color: Colors.grey, size: 42),
+                              const SizedBox(height: 10),
+                              Text(
+                                _allEnquiries.isEmpty
+                                    ? 'No Pilgrim Enquiries Yet'
+                                    : 'No enquiries match the selected filter',
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
-                              child: Column(
-                                children: const [
-                                  Icon(Icons.inbox_outlined, color: Colors.grey, size: 42),
-                                  SizedBox(height: 8),
-                                  Text(
-                                    'No enquiries found matching filter',
-                                    style: TextStyle(
-                                      color: AppColors.textPrimary,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
+                              const SizedBox(height: 4),
+                              Text(
+                                _allEnquiries.isEmpty
+                                    ? 'When pilgrims enquire on your published packages, they appear here live.'
+                                    : 'Try switching the package dropdown back to "All".',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
                               ),
-                            )
-                          else
-                            for (int i = 0; i < _filteredEnquiries.length; i++) ...[
-                              _buildEnquiryLeadCard(_filteredEnquiries[i]),
-                              const SizedBox(height: 12),
                             ],
-
-                          const SizedBox(height: 40),
+                          ),
+                        )
+                      else
+                        for (int i = 0;
+                        i < _filteredEnquiries.length;
+                        i++) ...[
+                          _buildEnquiryLeadCard(_filteredEnquiries[i]),
+                          const SizedBox(height: 12),
                         ],
-                      ),
-                    ),
+
+                      const SizedBox(height: 40),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -491,8 +656,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     );
   }
 
-  // Top Header Widget: Back Arrow + Enquiries (count) + Search & Notification Bell
-  Widget _buildTopHeader() {
+  Widget _buildTopHeader(int newCount) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: const Color(0xFFFAF7F2),
@@ -522,8 +686,6 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               ),
             ],
           ),
-
-          // Search Button & Notification Bell with Red Badge
           Row(
             children: [
               InkWell(
@@ -546,42 +708,47 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: const Icon(
-                      Icons.notifications_none_rounded,
-                      color: Color(0xFF064E3B),
-                      size: 20,
-                    ),
-                  ),
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFDC2626), // Red Badge
-                        shape: BoxShape.circle,
+              InkWell(
+                onTap: _loadDataFromDb,
+                borderRadius: BorderRadius.circular(12),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
-                      child: const Text(
-                        '2',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
+                      child: const Icon(
+                        Icons.notifications_none_rounded,
+                        color: Color(0xFF064E3B),
+                        size: 20,
+                      ),
+                    ),
+                    if (newCount > 0)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFDC2626),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            '$newCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -590,22 +757,18 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     );
   }
 
-  // 2. Packages Filter Dropdown Row (Real-Time Live DB Packages for Agent)
   Widget _buildPackageDropdownRow() {
-    final dbPackageTitles = _activePackages
-        .map((p) => (p['title'] ?? '').toString().trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
+    final Set<String> titleSet = <String>{};
+    for (final p in _activePackages) {
+      final t = (p['pkg_name'] ?? p['title'] ?? '').toString().trim();
+      if (t.isNotEmpty) titleSet.add(t);
+    }
+    for (final e in _allEnquiries) {
+      final t = (e['raw_package_name'] ?? '').toString().trim();
+      if (t.isNotEmpty) titleSet.add(t);
+    }
 
-    final packageTitlesList = <String>[
-      'All',
-      if (dbPackageTitles.isEmpty) ...[
-        'package name abc',
-        'package name dfg',
-        'package name hjk',
-      ],
-      ...dbPackageTitles,
-    ].toSet().toList();
+    final List<String> packageTitlesList = <String>['All', ...titleSet];
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -618,10 +781,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
             fontWeight: FontWeight.bold,
           ),
         ),
-
         const SizedBox(width: 10),
-
-        // Flexible & Clean Dropdown Menu
         Flexible(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
@@ -676,13 +836,12 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     );
   }
 
-  // 3. Selected Package Banner (Makkah Graphic Overlay)
   Widget _buildSelectedPackageBanner() {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF064E3B), // Deep Emerald
+        color: const Color(0xFF064E3B),
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -692,60 +851,38 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
           ),
         ],
       ),
-      child: Stack(
+      child: Row(
         children: [
-          // Background Makkah Image
-          Positioned(
-            right: -10,
-            top: -10,
-            bottom: -10,
-            width: 140,
-            child: Opacity(
-              opacity: 0.25,
-              child: Image.asset(
-                'assets/images/makkah_hotel.jpg',
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const Icon(Icons.mosque, color: Colors.white),
-              ),
+          const Icon(Icons.inventory_2_outlined, color: Colors.white, size: 20),
+          const SizedBox(width: 8),
+          const Text(
+            'Package: ',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
             ),
           ),
-
-          Row(
-            children: [
-              const Icon(Icons.inventory_2_outlined, color: Colors.white, size: 20),
-              const SizedBox(width: 8),
-              const Text(
-                'Package: ',
-                style: TextStyle(
-                  color: Colors.white70,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
+          Expanded(
+            child: Text(
+              _selectedPackageTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14.5,
+                fontWeight: FontWeight.bold,
               ),
-              Expanded(
-                child: Text(
-                  _selectedPackageTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  // 4. Summary Metric Cards (Total, New, Follow Up, Close)
-  Widget _buildSummaryMetricCards(Map<String, dynamic> metrics) {
+  Widget _buildSummaryMetricCards(JsonMap metrics) {
     return Row(
       children: [
-        // Card 1: Total Enquiries (Mint Green)
         Expanded(
           child: _buildMetricPillCard(
             title: 'Total',
@@ -758,8 +895,6 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
           ),
         ),
         const SizedBox(width: 6),
-
-        // Card 2: New (Soft Blue)
         Expanded(
           child: _buildMetricPillCard(
             title: 'New',
@@ -772,8 +907,6 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
           ),
         ),
         const SizedBox(width: 6),
-
-        // Card 3: Follow Up (Soft Amber)
         Expanded(
           child: _buildMetricPillCard(
             title: 'Follow Up',
@@ -786,8 +919,6 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
           ),
         ),
         const SizedBox(width: 6),
-
-        // Card 4: Close (Soft Rose)
         Expanded(
           child: _buildMetricPillCard(
             title: 'Close',
@@ -862,14 +993,19 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     );
   }
 
-  // 5. Enquiry Lead Card Component (Sleek 3D Layout)
-  Widget _buildEnquiryLeadCard(Map<String, dynamic> enquiry) {
-    final enquiryId = int.tryParse(enquiry['id']?.toString() ?? '0') ?? 0;
-    final pilgrimName = enquiry['pilgrim_name']?.toString() ?? 'Pilgrim User';
-    final mobile = enquiry['mobile']?.toString() ?? '+91 98765 43210';
-    final timeText = enquiry['time_text']?.toString() ?? 'Today, 10:24 AM';
-    final pkgTitle = enquiry['package_title']?.toString() ?? 'package name dfg – 12 Days';
-    final message = enquiry['message']?.toString() ?? 'Travel in Jan 2027, hotel near Haram';
+  Widget _buildEnquiryLeadCard(JsonMap enquiry) {
+    final enquiryId = enquiry['enquiry_id'] as int;
+    final enquiryCode = enquiry['enquiry_code'].toString();
+    final pilgrimName = enquiry['pilgrim_name'].toString();
+    final whatsappDigits = enquiry['whatsapp_digits'].toString();
+    final mobileDisplay = enquiry['mobile'].toString();
+    final timeText = enquiry['time_text'].toString();
+    final pkgTitle = enquiry['package_title'].toString();
+    final detailsText = enquiry['details_text'].toString();
+    final city = enquiry['city_display'].toString();
+    final isAlreadyLead =
+        (enquiry['db_substate'] ?? '').toString().toLowerCase() ==
+            'moved_to_lead';
 
     final selectedReason = _selectedReasonsMap[enquiryId] ?? 'Select';
     final isUpdating = _isUpdatingMap[enquiryId] == true;
@@ -878,13 +1014,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     final borderColor = colorScheme['border'] ?? const Color(0xFFCBD5E1);
     final textColor = colorScheme['text'] ?? const Color(0xFF475569);
 
-    // Initials for avatar
-    final nameParts = pilgrimName.trim().split(' ');
-    final initials = nameParts.length >= 2
-        ? '${nameParts[0][0]}${nameParts[1][0]}'.toUpperCase()
-        : (pilgrimName.isNotEmpty ? pilgrimName.substring(0, 1).toUpperCase() : 'AA');
-
-    final city = enquiry['departure_city']?.toString() ?? 'Mumbai';
+    final initials = ApiService.computeSmartInitials(pilgrimName);
 
     return Container(
       width: double.infinity,
@@ -904,23 +1034,14 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Row 1: Initials Avatar + Name & Mobile + Call Button
           Row(
             children: [
-              // Glossy Initials Circle Avatar
               Container(
                 width: 44,
                 height: 44,
                 decoration: const BoxDecoration(
-                  color: Color(0xFFEDE9FE), // Soft Lavender
+                  color: Color(0xFFEDE9FE),
                   shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black12,
-                      blurRadius: 4,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
                 ),
                 child: Center(
                   child: Text(
@@ -933,31 +1054,51 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                   ),
                 ),
               ),
-
               const SizedBox(width: 12),
-
-              // Pilgrim Name & Mobile Column
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      pilgrimName,
-                      style: const TextStyle(
-                        color: Color(0xFF0F172A),
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.1,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            pilgrimName,
+                            style: const TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            enquiryCode,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        const Icon(Icons.chat_bubble_outline_rounded,
+                        const Icon(Icons.phone_iphone_rounded,
                             color: Color(0xFF16A34A), size: 14),
                         const SizedBox(width: 4),
                         Text(
-                          mobile,
+                          mobileDisplay,
                           style: const TextStyle(
                             color: Color(0xFF334155),
                             fontSize: 12.5,
@@ -969,58 +1110,32 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                   ],
                 ),
               ),
-
-              // Solid Green Phone Call Button
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Calling $pilgrimName ($mobile)...')),
-                  );
-                },
+                onTap: () => _launchPhoneCall(whatsappDigits, pilgrimName),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF16A34A), // Solid Green
+                    color: const Color(0xFF16A34A),
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF16A34A).withValues(alpha: 0.30),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                   child: const Center(
                     child: Icon(Icons.phone, color: Colors.white, size: 18),
                   ),
                 ),
               ),
-
               const SizedBox(width: 6),
-
-              // WhatsApp Chat Button
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Opening WhatsApp chat with $pilgrimName ($mobile)...')),
-                  );
-                },
+                onTap: () =>
+                    _launchWhatsAppChat(whatsappDigits, pilgrimName, pkgTitle),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF25D366), // WhatsApp Green
+                    color: const Color(0xFF25D366),
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF25D366).withValues(alpha: 0.30),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                   child: const Center(
                     child: HugeIcon(
@@ -1033,10 +1148,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 10),
-
-          // Line 1: Details : <Budget and payment>
           RichText(
             text: TextSpan(
               children: [
@@ -1049,7 +1161,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                   ),
                 ),
                 TextSpan(
-                  text: message,
+                  text: detailsText,
                   style: const TextStyle(
                     color: Color(0xFF334155),
                     fontSize: 13,
@@ -1059,10 +1171,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 4),
-
-          // Line 2: Package : <package Name>
           RichText(
             text: TextSpan(
               children: [
@@ -1077,7 +1186,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                 TextSpan(
                   text: pkgTitle,
                   style: const TextStyle(
-                    color: Color(0xFF15803D), // Islamic Green Accent
+                    color: Color(0xFF15803D),
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1085,10 +1194,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 4),
-
-          // Line 3: Enq Raised on : <date and time>
           RichText(
             text: TextSpan(
               children: [
@@ -1111,10 +1217,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 4),
-
-          // Line 4: City : <user city> (Separate Line Below Enq Raised on)
           RichText(
             text: TextSpan(
               children: [
@@ -1129,7 +1232,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                 TextSpan(
                   text: city,
                   style: const TextStyle(
-                    color: Color(0xFF0369A1), // Soft Blue Accent
+                    color: Color(0xFF0369A1),
                     fontSize: 12.5,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1137,10 +1240,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 14),
-
-          // Action Section: Action Text Label + Full-Width Reason Dropdown + Full-Width Submit Button
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1153,11 +1253,10 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                 ),
               ),
               const SizedBox(height: 6),
-
-              // 1. Full-Width Reason Dropdown Container (Dynamic Color-Coded)
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                 decoration: BoxDecoration(
                   color: bgColor,
                   borderRadius: BorderRadius.circular(14),
@@ -1165,7 +1264,9 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
-                    value: _presetReasons.contains(selectedReason) ? selectedReason : 'Select',
+                    value: _presetReasons.contains(selectedReason)
+                        ? selectedReason
+                        : 'Select',
                     icon: Icon(Icons.keyboard_arrow_down_rounded,
                         color: textColor, size: 20),
                     isExpanded: true,
@@ -1187,7 +1288,9 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                         ),
                       );
                     }).toList(),
-                    onChanged: (val) {
+                    onChanged: isAlreadyLead
+                        ? null
+                        : (val) {
                       if (val != null) {
                         if (val == 'Call Back Request') {
                           _openCallBackDateTimePicker(enquiryId);
@@ -1201,20 +1304,18 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                   ),
                 ),
               ),
-
-              // Scheduled Call Back Note Banner
               if (selectedReason == 'Call Back Request' &&
-                  _scheduledCallBackMap.containsKey(enquiryId)) ...[
+                  _scheduledCallBackDisplayMap.containsKey(enquiryId)) ...[
                 const SizedBox(height: 6),
                 Container(
                   width: double.infinity,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF3E8FF), // Soft Purple Tint
+                    color: const Color(0xFFF3E8FF),
                     borderRadius: BorderRadius.circular(10),
                     border:
-                        Border.all(color: const Color(0xFFC084FC), width: 1.2),
+                    Border.all(color: const Color(0xFFC084FC), width: 1.2),
                   ),
                   child: Row(
                     children: [
@@ -1223,7 +1324,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '📅 Scheduled Call Back: ${_scheduledCallBackMap[enquiryId]}',
+                          'Scheduled Call Back: ${_scheduledCallBackDisplayMap[enquiryId]}',
                           style: const TextStyle(
                             color: Color(0xFF6B21A8),
                             fontSize: 12,
@@ -1240,71 +1341,28 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                   ),
                 ),
               ],
-
               const SizedBox(height: 8),
-
-              // 2. Full-Width Submit Button
               SizedBox(
                 width: double.infinity,
                 height: 42,
                 child: AppButtons.primary(
-                  text: 'Submit',
+                  text: isAlreadyLead
+                      ? 'Converted to Lead ✓'
+                      : (selectedReason == 'Move to Lead'
+                      ? 'Convert to Lead'
+                      : 'Submit'),
                   isLoading: isUpdating,
                   borderRadius: 14,
                   height: 42,
-                  onPressed: () => _handleReasonSubmit(enquiryId),
+                  onPressed: isAlreadyLead
+                      ? () {}
+                      : () => _handleReasonSubmit(enquiry),
                 ),
               ),
             ],
           ),
         ],
       ),
-    );
-  }
-
-  void _showFilterBottomSheet() {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Filter Enquiries',
-                style: TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(Icons.all_inclusive, color: AppColors.primary),
-                title: const Text('Show All Enquiries'),
-                onTap: () {
-                  setState(() => _selectedPackageTitle = 'All');
-                  Navigator.pop(context);
-                },
-              ),
-              for (final pkg in _activePackages)
-                ListTile(
-                  leading: const Icon(Icons.inventory_2_outlined, color: AppColors.primary),
-                  title: Text(pkg['title']?.toString() ?? 'Package'),
-                  onTap: () {
-                    setState(() => _selectedPackageTitle = pkg['title']?.toString() ?? 'All');
-                    Navigator.pop(context);
-                  },
-                ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

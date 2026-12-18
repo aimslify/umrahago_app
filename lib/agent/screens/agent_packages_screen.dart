@@ -22,7 +22,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   bool _isLoading = true;
-  List<dynamic> _agentDbPackages = [];
+  List _agentDbPackages = [];
 
   @override
   void initState() {
@@ -30,120 +30,86 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     _loadAgentPackages();
   }
 
-  Future<void> _loadAgentPackages() async {
-    setState(() => _isLoading = true);
-    final agencyId =
-        int.tryParse(widget.userData?['agency_id']?.toString() ?? '1') ?? 1;
-    final livePkgs = await ApiService.fetchPackages(agencyId: agencyId);
-    if (mounted) {
-      setState(() {
-        _agentDbPackages = livePkgs;
-        _isLoading = false;
-      });
-    }
-  }
-
-  final List<Map<String, dynamic>> _agentPackagesList = [
-    {
-      'title': 'Economy Umrah Package',
-      'status': 'Active',
-      'duration': '15 Days',
-      'departureCity': 'Mumbai',
-      'departureState': 'Maharashtra',
-      'price': '₹84,999',
-      'makkahNights': '7 Nights',
-      'madinahNights': '8 Nights',
-      'transport': 'Shared Bus',
-      'meals': 'Included',
-      'availableSeats': '18 Seats Left',
-      'imageAsset': 'assets/images/makka.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-    },
-    {
-      'title': 'Standard Umrah Package',
-      'status': 'Active',
-      'duration': '12 Days',
-      'departureCity': 'Bengaluru',
-      'departureState': 'Karnataka',
-      'price': '₹1,09,999',
-      'makkahNights': '6 Nights',
-      'madinahNights': '6 Nights',
-      'transport': 'Private Luxury',
-      'meals': 'Included',
-      'availableSeats': '12 Seats Left',
-      'imageAsset': 'assets/images/madina.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1565552645632-d725f8bfc19a?q=80&w=600',
-    },
-    {
-      'title': 'Deluxe Ramadan Group Package',
-      'status': 'Draft',
-      'duration': '20 Days',
-      'departureCity': 'New Delhi',
-      'departureState': 'Delhi',
-      'price': '₹1,45,000',
-      'makkahNights': '10 Nights',
-      'madinahNights': '10 Nights',
-      'transport': 'Private SUV',
-      'meals': 'Full Board',
-      'availableSeats': '25 Seats Left',
-      'imageAsset': 'assets/images/ghouse.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1542816417-0983cbe33553?q=80&w=600',
-    },
-    {
-      'title': 'Premium VIP Umrah Suite',
-      'status': 'Active',
-      'duration': '10 Days',
-      'departureCity': 'Hyderabad',
-      'departureState': 'Telangana',
-      'price': '₹1,85,000',
-      'makkahNights': '5 Nights',
-      'madinahNights': '5 Nights',
-      'transport': 'VIP GMC Bus',
-      'meals': 'Buffet',
-      'availableSeats': '6 Seats Left',
-      'imageAsset': 'assets/images/makka.jpg',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-    },
-  ];
-
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
   }
 
-  void _showCreatePackageModal(BuildContext context) {
-    Navigator.of(context).push(
+  /// Fetches live packages owned by this logged-in Travel Agent (Published + Draft + Expired)
+  Future<void> _loadAgentPackages() async {
+    setState(() => _isLoading = true);
+    final rawPkgs = await ApiService.fetchAgentOwnPackages();
+    if (!mounted) return;
+
+    final parsed = rawPkgs
+        .whereType()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+
+    setState(() {
+      _agentDbPackages = parsed;
+      _isLoading = false;
+    });
+  }
+
+  /// Normalizes backend status ('Published'/'Active' -> 'Active', 'Draft', 'Expired', 'SoldOut')
+  String _normalizedStatus(Map<String, dynamic> pkg) {
+    final raw = (pkg['package_status'] ?? pkg['status'] ?? 'Published')
+        .toString()
+        .trim();
+    if (raw == 'Published' || raw == 'Active') return 'Active';
+    if (raw == 'Draft' || raw == 'Unpublished') return 'Draft';
+    if (raw == 'Expired' || raw == 'SoldOut') return 'Expired';
+    return raw;
+  }
+
+  void _openCreatePackageScreen(BuildContext context,
+      {Map<String, dynamic>? existingPkg}) {
+    Navigator.of(context)
+        .push(
       MaterialPageRoute(
-        builder: (context) => CreatePackageScreen(userData: widget.userData),
+        builder: (context) => CreatePackageScreen(
+          userData: widget.userData,
+        ),
       ),
-    );
+    )
+        .then((_) => _loadAgentPackages());
   }
 
   @override
   Widget build(BuildContext context) {
     final double screenWidth = MediaQuery.of(context).size.width;
+    final agencyCity = (widget.userData?['city'] ?? '').toString().trim();
+    final agencyState = (widget.userData?['state'] ?? '').toString().trim();
+    final locationLabel = agencyCity.isNotEmpty
+        ? '$agencyCity${agencyState.isNotEmpty ? ", $agencyState" : ""}'
+        : 'Bengaluru, India';
 
-    final activeList =
-        _agentDbPackages.isNotEmpty ? _agentDbPackages : _agentPackagesList;
+    // Dynamic counts from real DB rows
+    final int totalCount = _agentDbPackages.length;
+    final int activeCount =
+        _agentDbPackages.where((p) => _normalizedStatus(p) == 'Active').length;
+    final int draftCount =
+        _agentDbPackages.where((p) => _normalizedStatus(p) == 'Draft').length;
+    final int expiredCount =
+        _agentDbPackages.where((p) => _normalizedStatus(p) == 'Expired').length;
 
-    final filteredPackages = activeList.where((p) {
-      final status = (p['status'] ?? 'Active').toString();
+    final filteredPackages = _agentDbPackages.where((p) {
+      final normStatus = _normalizedStatus(p);
       final matchesFilter = _selectedFilter == 'All' ||
-          _selectedFilter == 'All (12)' ||
-          (_selectedFilter.startsWith('Active') && status == 'Active') ||
-          (_selectedFilter.startsWith('Draft') && status == 'Draft') ||
-          (_selectedFilter.startsWith('Expired') && status == 'Expired');
+          (_selectedFilter == 'Active' && normStatus == 'Active') ||
+          (_selectedFilter == 'Draft' && normStatus == 'Draft') ||
+          (_selectedFilter == 'Expired' && normStatus == 'Expired');
 
-      final title = (p['title'] ?? '').toString().toLowerCase();
-      final city =
-          (p['departure_city'] ?? p['departureCity'] ?? '').toString().toLowerCase();
-      final state =
-          (p['departure_state'] ?? p['departureState'] ?? '').toString().toLowerCase();
+      final title =
+      (p['pkg_name'] ?? p['title'] ?? '').toString().toLowerCase();
+      final city = (p['departure_city'] ?? p['departureCity'] ?? '')
+          .toString()
+          .toLowerCase();
+      final state = (p['departure_state'] ?? p['departureState'] ?? '')
+          .toString()
+          .toLowerCase();
 
       final matchesSearch = _searchQuery.isEmpty ||
           title.contains(_searchQuery) ||
@@ -156,147 +122,105 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
 
-      // Floating Hovering + Create Package Capsule Button
-      floatingActionButton: AnimatedTouchCard(
-        onTap: () {
-          _showCreatePackageModal(context);
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [AppColors.primary, AppColors.secondary],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(30),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primary.withOpacity(0.35),
-                blurRadius: 14,
-                offset: const Offset(0, 6),
+      // Floating + Create Package Capsule Button (Always Open for Approved Agent!)
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: 64),
+        child: AnimatedTouchCard(
+          onTap: () => _openCreatePackageScreen(context),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [AppColors.primary, AppColors.secondary],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: const [
-              HugeIcon(
-                icon: HugeIcons.strokeRoundedAddCircle,
-                color: AppColors.royalGold,
-                size: 22.0,
-              ),
-              SizedBox(width: 8),
-              Text(
-                'Create Package',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.2,
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.35),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
                 ),
-              ),
-            ],
+              ],
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                HugeIcon(
+                  icon: HugeIcons.strokeRoundedAddCircle,
+                  color: AppColors.royalGold,
+                  size: 22.0,
+                ),
+                SizedBox(width: 8),
+                Text(
+                  'Create Package',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
       body: Column(
         children: [
-          // Same Standard Top App Bar as all screens
           UmrahAppBar(
-            currentLocation: 'Bengaluru, India',
+            currentLocation: locationLabel,
             onLocationTap: () {},
-            onNotificationTap: () {},
-            notificationCount: 3,
+            onNotificationTap: _loadAgentPackages,
+            notificationCount: 0,
             isAgentMode: true,
           ),
-
-          // Main Scrollable Body Content
           Expanded(
-            child: Container(
-              width: double.infinity,
-              decoration: const BoxDecoration(
-                color: AppColors.background,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-              ),
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // City & Title Search Bar
-                    _buildAgencySearchBar(),
-
-                    const SizedBox(height: 12),
-
-                    // Filter Pills Horizontal Row
-                    _buildFilterPillsRow(),
-
-                    const SizedBox(height: 16),
-
-                    // Package Cards List
-                    if (_isLoading) ...[
-                      const PackageCardShimmer(),
-                      const PackageCardShimmer(),
-                    ] else if (filteredPackages.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(24),
-                        margin: const EdgeInsets.symmetric(vertical: 20),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppColors.borderLight),
+            child: RefreshIndicator(
+              color: AppColors.primary,
+              onRefresh: _loadAgentPackages,
+              child: Container(
+                width: double.infinity,
+                decoration: const BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+                ),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildAgencySearchBar(),
+                      const SizedBox(height: 12),
+                      _buildFilterPillsRow(
+                        total: totalCount,
+                        active: activeCount,
+                        draft: draftCount,
+                        expired: expiredCount,
+                      ),
+                      const SizedBox(height: 16),
+                      if (_isLoading) ...[
+                        const PackageCardShimmer(),
+                        const PackageCardShimmer(),
+                      ] else if (filteredPackages.isEmpty)
+                        _buildEmptyPackagesState(
+                          hasAnyPackages: _agentDbPackages.isNotEmpty,
+                        )
+                      else
+                        ...filteredPackages.map(
+                              (item) => _buildEnhancedAgentPackageCard(
+                            context,
+                            item,
+                            screenWidth,
+                          ),
                         ),
-                        child: Column(
-                          children: [
-                            const HugeIcon(
-                              icon: HugeIcons.strokeRoundedSearch01,
-                              color: AppColors.textSecondary,
-                              size: 40.0,
-                            ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'No Agency Packages Found',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'No packages match "$_searchQuery" for $_selectedFilter.',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            ElevatedButton(
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() {
-                                  _searchQuery = '';
-                                  _selectedFilter = 'All';
-                                });
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white,
-                              ),
-                              child: const Text('Reset Search'),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      ...filteredPackages.map((item) =>
-                          _buildEnhancedAgentPackageCard(context, item, screenWidth)),
-
-                    const SizedBox(height: 80), // Space for floating nav bar
-                  ],
+                      const SizedBox(height: 110),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -306,7 +230,84 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     );
   }
 
-  // Modern City & Title Search Bar Widget
+  Widget _buildEmptyPackagesState({required bool hasAnyPackages}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(26),
+      margin: const EdgeInsets.symmetric(vertical: 16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.borderLight),
+      ),
+      child: Column(
+        children: [
+          HugeIcon(
+            icon: hasAnyPackages
+                ? HugeIcons.strokeRoundedSearch01
+                : HugeIcons.strokeRoundedLuggage01,
+            color: AppColors.primary,
+            size: 42.0,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            hasAnyPackages
+                ? 'No Matching Packages Found'
+                : 'Publish Your First Umrah Package',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            hasAnyPackages
+                ? 'No packages match your current filter or search query.'
+                : 'Your agency is approved and ready! Create your first Umrah package so nearby pilgrims can discover and enquire.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppColors.textSecondary,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
+            onPressed: () {
+              if (hasAnyPackages) {
+                _searchController.clear();
+                setState(() {
+                  _searchQuery = '';
+                  _selectedFilter = 'All';
+                });
+              } else {
+                _openCreatePackageScreen(context);
+              }
+            },
+            icon: Icon(
+              hasAnyPackages ? Icons.refresh_rounded : Icons.add_rounded,
+              color: Colors.white,
+              size: 18,
+            ),
+            label: Text(
+              hasAnyPackages ? 'Reset Filter' : 'Create First Package',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAgencySearchBar() {
     return Container(
       decoration: BoxDecoration(
@@ -318,7 +319,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
         ),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withOpacity(0.06),
+            color: AppColors.primary.withValues(alpha: 0.06),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -337,7 +338,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
           fontWeight: FontWeight.w600,
         ),
         decoration: InputDecoration(
-          hintText: 'Search packages by title or city (e.g. Mumbai, Delhi)...',
+          hintText: 'Search packages by title or departure city...',
           hintStyle: const TextStyle(
             color: AppColors.textSecondary,
             fontSize: 12.5,
@@ -352,67 +353,76 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
           ),
           suffixIcon: _searchQuery.isNotEmpty
               ? IconButton(
-                  icon: const Icon(Icons.clear_rounded,
-                      color: AppColors.textSecondary, size: 18),
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() {
-                      _searchQuery = '';
-                    });
-                  },
-                )
+            icon: const Icon(
+              Icons.clear_rounded,
+              color: AppColors.textSecondary,
+              size: 18,
+            ),
+            onPressed: () {
+              _searchController.clear();
+              setState(() {
+                _searchQuery = '';
+              });
+            },
+          )
               : null,
           border: InputBorder.none,
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         ),
       ),
     );
   }
 
-  // Filter Pills Horizontal Row
-  Widget _buildFilterPillsRow() {
-    final filters = ['All (12)', 'Active (8)', 'Draft (2)', 'Expired (2)'];
+  Widget _buildFilterPillsRow({
+    required int total,
+    required int active,
+    required int draft,
+    required int expired,
+  }) {
+    final pillSpecs = [
+      {'key': 'All', 'label': 'All ($total)'},
+      {'key': 'Active', 'label': 'Live ($active)'},
+      {'key': 'Draft', 'label': 'Draft ($draft)'},
+      {'key': 'Expired', 'label': 'Expired ($expired)'},
+    ];
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       physics: const BouncingScrollPhysics(),
       child: Row(
-        children: filters.map((f) {
-          final isSelected = _selectedFilter == f;
+        children: pillSpecs.map((spec) {
+          final key = spec['key']!;
+          final label = spec['label']!;
+          final isSelected = _selectedFilter == key;
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: InkWell(
-              onTap: () {
-                setState(() {
-                  _selectedFilter = f;
-                });
-              },
+              onTap: () => setState(() => _selectedFilter = key),
               borderRadius: BorderRadius.circular(20),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 decoration: BoxDecoration(
                   color: isSelected ? AppColors.primary : AppColors.surface,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color: isSelected
-                        ? AppColors.primary
-                        : AppColors.softGreen,
+                    color:
+                    isSelected ? AppColors.primary : AppColors.softGreen,
                   ),
                   boxShadow: isSelected
                       ? [
-                          BoxShadow(
-                            color: AppColors.primary.withOpacity(0.25),
-                            blurRadius: 6,
-                            offset: const Offset(0, 3),
-                          ),
-                        ]
+                    BoxShadow(
+                      color: AppColors.primary.withValues(alpha: 0.25),
+                      blurRadius: 6,
+                      offset: const Offset(0, 3),
+                    ),
+                  ]
                       : [],
                 ),
                 child: Text(
-                  f,
+                  label,
                   style: TextStyle(
                     color: isSelected ? Colors.white : AppColors.textPrimary,
                     fontSize: 12,
@@ -427,26 +437,50 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     );
   }
 
-  // Enhanced Agent Package Card with HugeIcons
   Widget _buildEnhancedAgentPackageCard(
-      BuildContext context, Map<String, dynamic> item, double screenWidth) {
-    final title = (item['title'] ?? 'Umrah Package').toString();
-    final status = (item['status'] ?? 'Active').toString();
-    final isDraft = status == 'Draft';
-    final isExpired = status == 'Expired';
+      BuildContext context,
+      Map<String, dynamic> item,
+      double screenWidth,
+      ) {
+    final title =
+    (item['pkg_name'] ?? item['title'] ?? 'Umrah Package').toString();
+    final normStatus = _normalizedStatus(item);
+    final rawStatusLabel =
+    (item['package_status'] ?? item['status'] ?? 'Published').toString();
+    final isDraft = normStatus == 'Draft';
+    final isExpired = normStatus == 'Expired';
 
-    final priceRaw = item['price']?.toString() ?? '49999';
-    final priceDisplay =
-        priceRaw.startsWith('₹') ? priceRaw : '₹$priceRaw';
+    final rawPriceVal = item['lowest_price'] ??
+        item['quad_sharing_price'] ??
+        item['price'] ??
+        '84999';
+    final numericPrice = double.tryParse('$rawPriceVal');
+    final priceDisplay = numericPrice != null
+        ? '₹${numericPrice.round()}'
+        : (rawPriceVal.toString().startsWith('₹')
+        ? rawPriceVal.toString()
+        : '₹$rawPriceVal');
 
-    final cityDisplay = (item['departure_city'] ?? item['departureCity'] ?? 'Mumbai').toString();
-    final durationDisplay = item['duration_days'] != null
-        ? '${item['duration_days']} Days'
-        : (item['duration'] ?? '8 Days').toString();
+    final cityDisplay =
+    (item['departure_city'] ?? item['departureCity'] ?? 'Bengaluru')
+        .toString();
+    final durationVal = item['trip_duration'] ?? item['duration_days'];
+    final durationDisplay = durationVal != null
+        ? '$durationVal Days'
+        : (item['duration'] ?? '15 Days').toString();
 
-    final makkahNights = (item['makkah_nights'] ?? item['makkahNights'] ?? '4 Nights').toString();
-    final madinahNights = (item['madinah_nights'] ?? item['madinahNights'] ?? '4 Nights').toString();
-    final rawImageUrl = (item['cover_image_url'] ?? item['imageUrl'] ?? '').toString();
+    final makkahNights = item['makkah_nights'] != null
+        ? '${item['makkah_nights']}N Makkah'
+        : (item['makkahNights'] ?? 'Makkah').toString();
+    final madinahNights = item['madinah_nights'] != null
+        ? '${item['madinah_nights']}N Madinah'
+        : (item['madinahNights'] ?? 'Madinah').toString();
+
+    final rawImageUrl = (item['banner_image_url'] ??
+        item['cover_image_url'] ??
+        item['imageUrl'] ??
+        '')
+        .toString();
     final imageUrl = ApiService.getImageUrl(rawImageUrl);
 
     Color badgeBg = const Color(0xFF16A34A);
@@ -462,23 +496,19 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     final double imageWidth = (screenWidth * 0.31).clamp(100.0, 130.0);
 
     return AnimatedTouchCard(
-      onTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.primary,
-            content: Text('Package Selected: $title'),
-          ),
-        );
-      },
+      onTap: () => _openCreatePackageScreen(context, existingPkg: item),
       child: Container(
         margin: const EdgeInsets.only(bottom: 16),
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white.withOpacity(0.9), width: 1.2),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.9),
+            width: 1.2,
+          ),
           boxShadow: [
             BoxShadow(
-              color: AppColors.primary.withOpacity(0.08),
+              color: AppColors.primary.withValues(alpha: 0.08),
               blurRadius: 12,
               offset: const Offset(0, 5),
             ),
@@ -486,11 +516,9 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
         ),
         child: Column(
           children: [
-            // Upper Content Split
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Left Image Container with Status Badge
                 SizedBox(
                   width: imageWidth,
                   height: 110,
@@ -501,15 +529,22 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                         borderRadius: const BorderRadius.only(
                           topLeft: Radius.circular(18),
                         ),
-                        child: Image.network(
+                        child: imageUrl.isNotEmpty
+                            ? Image.network(
                           imageUrl,
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) =>
                               Container(color: AppColors.primary),
+                        )
+                            : Container(
+                          color: AppColors.primary,
+                          child: const Icon(
+                            Icons.mosque_rounded,
+                            color: AppColors.royalGold,
+                            size: 32,
+                          ),
                         ),
                       ),
-
-                      // Top Left Status Badge
                       Positioned(
                         top: 0,
                         left: 0,
@@ -526,7 +561,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                             ),
                           ),
                           child: Text(
-                            status,
+                            rawStatusLabel,
                             style: TextStyle(
                               color: badgeText,
                               fontSize: 9,
@@ -539,15 +574,12 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                     ],
                   ),
                 ),
-
-                // Right Details Column
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(10),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Title
                         Text(
                           title,
                           style: const TextStyle(
@@ -558,10 +590,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-
                         const SizedBox(height: 3),
-
-                        // Departure & Duration Row with HugeIcons
                         Row(
                           children: [
                             const HugeIcon(
@@ -599,10 +628,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                             ),
                           ],
                         ),
-
                         const SizedBox(height: 8),
-
-                        // 4 Golden Amenity Boxes with HugeIcons
                         Row(
                           children: [
                             _buildGoldenHugeAmenityBox(
@@ -617,12 +643,18 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                             const SizedBox(width: 4),
                             _buildGoldenHugeAmenityBox(
                               icon: HugeIcons.strokeRoundedBus01,
-                              text: (item['transport'] ?? 'Bus').toString(),
+                              text: (item['transport_type'] ??
+                                  item['transport'] ??
+                                  'Bus')
+                                  .toString(),
                             ),
                             const SizedBox(width: 4),
                             _buildGoldenHugeAmenityBox(
                               icon: HugeIcons.strokeRoundedRestaurant,
-                              text: (item['meals'] ?? 'Meals').toString(),
+                              text: (item['meal_plan'] ??
+                                  item['meals'] ??
+                                  'Meals')
+                                  .toString(),
                             ),
                           ],
                         ),
@@ -632,10 +664,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                 ),
               ],
             ),
-
             const Divider(height: 1, color: AppColors.borderLight),
-
-            // Bottom Footer: Price + Available Seats + HugeIcons Action Toolbar
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: const BoxDecoration(
@@ -648,7 +677,6 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  // Price Left
                   RichText(
                     text: TextSpan(
                       text: 'Price: ',
@@ -668,21 +696,16 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                       ],
                     ),
                   ),
-
-                  // HugeIcons Action Buttons (Edit, Duplicate, Share)
                   Row(
                     children: [
                       _buildHugeActionButton(
                         icon: HugeIcons.strokeRoundedEdit02,
                         label: 'Edit',
                         color: AppColors.primary,
-                        onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                backgroundColor: AppColors.primary,
-                                content: Text('Editing ${item['title']}')),
-                          );
-                        },
+                        onTap: () => _openCreatePackageScreen(
+                          context,
+                          existingPkg: item,
+                        ),
                       ),
                       const SizedBox(width: 4),
                       _buildHugeActionButton(
@@ -692,8 +715,9 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                         onTap: () {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                                backgroundColor: AppColors.primary,
-                                content: Text('Copied ${item['title']}')),
+                              backgroundColor: AppColors.primary,
+                              content: Text('Duplicating $title...'),
+                            ),
                           );
                         },
                       ),
@@ -705,8 +729,9 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                         onTap: () {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                                backgroundColor: AppColors.primary,
-                                content: Text('Sharing ${item['title']}')),
+                              backgroundColor: AppColors.primary,
+                              content: Text('Sharing $title...'),
+                            ),
                           );
                         },
                       ),
@@ -721,7 +746,10 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     );
   }
 
-  Widget _buildGoldenHugeAmenityBox({required dynamic icon, required String text}) {
+  Widget _buildGoldenHugeAmenityBox({
+    required dynamic icon,
+    required String text,
+  }) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
@@ -767,7 +795,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withOpacity(0.3)),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

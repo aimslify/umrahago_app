@@ -1,28 +1,85 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 import 'package:hugeicons/hugeicons.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../agent/screens/agent_analytics_screen.dart';
 import '../agent/screens/agent_dashboard_screen.dart';
 import '../agent/screens/agent_packages_screen.dart';
 import '../agent/screens/agent_profile_screen.dart';
+import '../agent/screens/agent_registration_screen.dart';
 import '../models/user_role.dart';
 import '../pilgrim/screens/ai_assistant_screen.dart';
 import '../pilgrim/screens/bookings_screen.dart';
 import '../pilgrim/screens/home_screen.dart';
 import '../pilgrim/screens/profile_screen.dart';
 import '../pilgrim/screens/wishlist_screen.dart';
+import '../services/api_service.dart';
+import '../services/location_utils.dart';
 import '../theme/app_theme.dart';
 import '../widgets/crescent_mosque_logo.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
+Future _reverseGeocodeLatLng(
+    double lat,
+    double lng,
+    ) async {
+  try {
+    final uri = Uri.parse(
+      'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lng&localityLanguage=en',
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 3));
+    if (res.statusCode == 200) {
+      final data = json.decode(res.body) as JsonMap;
+      final rawCity = (data['city'] ?? data['locality'] ?? '').toString().trim();
+      final rawState =
+      (data['principalSubdivision'] ?? '').toString().trim();
+      return {
+        'city': rawCity.isNotEmpty
+            ? LocationUtils.normalizeCityName(rawCity)
+            : '',
+        'state': rawState,
+      };
+    }
+  } catch (_) {}
+  return {'city': '', 'state': ''};
+}
+
 class MainNavigationScreen extends StatefulWidget {
   final UserRole initialRole;
-  final Map<String, dynamic>? userData;
+  final JsonMap? userData;
 
   const MainNavigationScreen({
     super.key,
     this.initialRole = UserRole.pilgrimUser,
     this.userData,
   });
+
+  static Future<JsonMap?> showQuickOtpDialog(
+      BuildContext context, {
+        bool isAgentLogin = false,
+      }) {
+    return showDialog<JsonMap>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+        child: _StartupLoginModalContent(
+          isAgentLogin: isAgentLogin,
+          onLoginSuccess: (accountObj) {
+            Navigator.of(ctx).pop(accountObj);
+          },
+        ),
+      ),
+    );
+  }
 
   @override
   State<MainNavigationScreen> createState() => _MainNavigationScreenState();
@@ -31,160 +88,259 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
   late UserRole _currentRole;
-  Map<String, dynamic>? _currentUserData;
-
-  final List<Map<String, dynamic>> _masterCatalogPackages = const [
-    {
-      'title': 'Economy Umrah Package',
-      'category': 'Economy',
-      'badgeText': 'ECONOMY',
-      'badgeBgColor': AppColors.secondary,
-      'location': 'Makkah • Madinah',
-      'departureCity': 'Mumbai',
-      'departureState': 'Maharashtra',
-      'availableSeatsCount': '10',
-      'makkahNights': '3 Nights\nMakkah',
-      'madinahNights': '3 Nights\nMadinah',
-      'transport': 'Shared\nBus',
-      'meals': 'Meals\nIncluded',
-      'price': '₹48,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-    },
-    {
-      'title': 'Economy Super Saver Package',
-      'category': 'Economy',
-      'badgeText': 'ECONOMY',
-      'badgeBgColor': AppColors.secondary,
-      'location': 'Makkah • Madinah',
-      'departureCity': 'Mumbai',
-      'departureState': 'Maharashtra',
-      'availableSeatsCount': '12',
-      'makkahNights': '4 Nights\nMakkah',
-      'madinahNights': '3 Nights\nMadinah',
-      'transport': 'Shared\nBus',
-      'meals': 'Meals\nIncluded',
-      'price': '₹44,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1565552645632-d725f8bfc19a?q=80&w=600',
-    },
-    {
-      'title': 'Standard Umrah Package',
-      'category': 'Standard',
-      'badgeText': 'STANDARD',
-      'badgeBgColor': Color(0xFFE86A17),
-      'location': 'Makkah • Madinah',
-      'departureCity': 'Hyderabad',
-      'departureState': 'Telangana',
-      'availableSeatsCount': '15',
-      'makkahNights': '4 Nights\nMakkah',
-      'madinahNights': '4 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹54,500',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=600',
-    },
-    {
-      'title': 'Chennai Special Umrah Package',
-      'category': 'Standard',
-      'badgeText': 'STANDARD',
-      'badgeBgColor': Color(0xFFE86A17),
-      'location': 'Makkah • Madinah',
-      'departureCity': 'Chennai',
-      'departureState': 'Tamil Nadu',
-      'availableSeatsCount': '14',
-      'makkahNights': '4 Nights\nMakkah',
-      'madinahNights': '4 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹56,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-    },
-    {
-      'title': 'Premium Umrah Package',
-      'category': 'Premium',
-      'badgeText': 'PREMIUM',
-      'badgeBgColor': AppColors.primary,
-      'location': 'Makkah • Madinah',
-      'departureCity': 'Bengaluru',
-      'departureState': 'Karnataka',
-      'availableSeatsCount': '12',
-      'makkahNights': '5 Nights\nMakkah',
-      'madinahNights': '5 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹1,19,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?q=80&w=600',
-    },
-    {
-      'title': 'Deluxe Umrah Package',
-      'category': 'Deluxe',
-      'badgeText': 'DELUXE',
-      'badgeBgColor': Color(0xFF581C87),
-      'location': 'Makkah • Madinah',
-      'departureCity': 'New Delhi',
-      'departureState': 'Delhi',
-      'availableSeatsCount': '8',
-      'makkahNights': '5 Nights\nMakkah',
-      'madinahNights': '5 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹1,59,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1618773928121-c32242e63f39?q=80&w=600',
-    },
-  ];
+  JsonMap? _currentUserData;
+  bool _isEditingRejectedKyc = false;
+  bool _isRefreshingAgentGate = false;
+  final LocalAuthentication _localAuth = LocalAuthentication();
 
   @override
   void initState() {
     super.initState();
     _currentRole = widget.initialRole;
     _currentUserData = widget.userData;
+    _restoreExistingSession();
+  }
 
-    if (_currentUserData == null || _currentUserData?['full_name'] == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _showStartupLoginModal();
+  bool get _isGuestPilgrim =>
+      _currentUserData == null || _currentUserData?['is_guest'] == true;
+
+  Future<void> _restoreExistingSession() async {
+    final targetRole =
+    _currentRole == UserRole.travelAgent ? 'agent' : 'pilgrim';
+    final hasTok = await ApiService.isLoggedIn(role: targetRole);
+    if (!hasTok) return;
+
+    ApiService.activeRole = targetRole;
+    final profile = targetRole == 'agent'
+        ? await ApiService.fetchAgentProfile()
+        : await ApiService.fetchUserProfile();
+
+    if (profile != null && mounted) {
+      setState(() {
+        _currentUserData = {
+          ...profile,
+          'is_guest': false,
+          'is_verified': true,
+        };
       });
+
+      if (targetRole == 'pilgrim') {
+        _syncLiveCoordinatesIfPermitted(profile);
+      }
     }
   }
 
-  void _switchUserRole(UserRole newRole) {
+  Future<void> _refreshAgentApprovalStatus() async {
+    setState(() => _isRefreshingAgentGate = true);
+    ApiService.activeRole = 'agent';
+    final freshAgency = await ApiService.fetchAgentProfile();
+    if (!mounted) return;
+
     setState(() {
-      _currentRole = newRole;
-      _currentIndex = 0; // Reset to first tab of new role
+      _isRefreshingAgentGate = false;
+      if (freshAgency != null) {
+        _currentUserData = {...freshAgency, 'is_guest': false};
+      }
     });
 
-    final roleName =
-        newRole == UserRole.travelAgent ? 'Travel Partner' : 'Pilgrim User';
+    final status =
+    (freshAgency?['verification_status'] ?? 'Pending_Review').toString();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: AppColors.primary,
-        content: Text('Switched to $roleName Portal'),
+        backgroundColor: status == 'Approved'
+            ? const Color(0xFF064E3B)
+            : const Color(0xFFB45309),
+        content: Text(
+          status == 'Approved'
+              ? 'MashaAllah! Your agency is Approved. Welcome to your Partner Dashboard!'
+              : 'Status: Still Under Review. Our Super Admin team will approve it shortly.',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
       ),
     );
   }
 
-  List<Widget> _getPilgrimPages() {
-    final isGuest =
-        _currentUserData?['is_guest'] == true || _currentUserData == null;
+  Future<void> _logoutAgentToPilgrimMode() async {
+    await ApiService.clearToken(role: 'agent');
+    if (!mounted) return;
+    setState(() {
+      _isEditingRejectedKyc = false;
+    });
+    await _switchUserRole(UserRole.pilgrimUser);
+  }
 
+  Future<void> _syncLiveCoordinatesIfPermitted(JsonMap currentProfile) async {
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) return;
+
+      final perm = await Geolocator.checkPermission();
+      if (perm != LocationPermission.always &&
+          perm != LocationPermission.whileInUse) {
+        return;
+      }
+
+      Position? pos = await Geolocator.getLastKnownPosition();
+      pos ??= await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 4),
+        ),
+      );
+
+      String? detectedCity;
+      String? detectedState;
+      final hasEmptyCity =
+          (currentProfile['city'] ?? '').toString().trim().isEmpty;
+
+      if (hasEmptyCity) {
+        final geo = await _reverseGeocodeLatLng(pos.latitude, pos.longitude);
+        if ((geo['city'] ?? '').isNotEmpty) detectedCity = geo['city'];
+        if ((geo['state'] ?? '').isNotEmpty) detectedState = geo['state'];
+      }
+
+      await ApiService.updateUserProfile({
+        'full_name': (currentProfile['full_name'] ?? 'Pilgrim').toString(),
+        if (currentProfile['email'] != null) 'email': currentProfile['email'],
+        if (hasEmptyCity && detectedCity != null && detectedCity.isNotEmpty)
+          'city': detectedCity,
+        if (hasEmptyCity && detectedState != null && detectedState.isNotEmpty)
+          'state': detectedState,
+        'latitude': pos.latitude,
+        'longitude': pos.longitude,
+      });
+
+      if (mounted) {
+        setState(() {
+          _currentUserData = {
+            ...?_currentUserData,
+            'latitude': pos!.latitude,
+            'longitude': pos.longitude,
+            if (hasEmptyCity && detectedCity != null && detectedCity.isNotEmpty)
+              'city': detectedCity,
+            if (hasEmptyCity &&
+                detectedState != null &&
+                detectedState.isNotEmpty)
+              'state': detectedState,
+          };
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _handleTabTap(int targetIndex, bool isAgent) {
+    if (isAgent) {
+      setState(() => _currentIndex = targetIndex);
+      return;
+    }
+
+    if (targetIndex == 1 && _isGuestPilgrim) {
+      _showStartupLoginModal(onSuccessTab: 1);
+    } else {
+      setState(() => _currentIndex = targetIndex);
+    }
+  }
+
+  Future<void> _switchUserRole(UserRole newRole) async {
+    if (newRole == UserRole.travelAgent) {
+      final hasAgentSession = await ApiService.isLoggedIn(role: 'agent');
+      if (hasAgentSession) {
+        final unlocked = await _verifyAgentBiometrics();
+        if (!unlocked) return;
+
+        ApiService.activeRole = 'agent';
+        final agencyProfile = await ApiService.fetchAgentProfile();
+        if (!mounted) return;
+
+        if (agencyProfile == null) {
+          await ApiService.clearToken(role: 'agent');
+          if (!mounted) return;
+          final freshObj = await MainNavigationScreen.showQuickOtpDialog(
+            context,
+            isAgentLogin: true,
+          );
+          if (freshObj == null || !mounted) return;
+          setState(() {
+            _currentRole = UserRole.travelAgent;
+            _currentIndex = 0;
+            _isEditingRejectedKyc = false;
+            _currentUserData = {...freshObj, 'is_guest': false};
+          });
+        } else {
+          setState(() {
+            _currentRole = UserRole.travelAgent;
+            _currentIndex = 0;
+            _isEditingRejectedKyc = false;
+            _currentUserData = {...agencyProfile, 'is_guest': false};
+          });
+        }
+      } else {
+        final agencyObj = await MainNavigationScreen.showQuickOtpDialog(
+          context,
+          isAgentLogin: true,
+        );
+        if (agencyObj == null || !mounted) return;
+
+        ApiService.activeRole = 'agent';
+        final fullAgency = await ApiService.fetchAgentProfile();
+        if (!mounted) return;
+
+        setState(() {
+          _currentRole = UserRole.travelAgent;
+          _currentIndex = 0;
+          _isEditingRejectedKyc = false;
+          _currentUserData = {
+            ...agencyObj,
+            ...?fullAgency,
+            'is_guest': false,
+          };
+        });
+      }
+    } else {
+      ApiService.activeRole = 'pilgrim';
+      final pilgrimProfile = await ApiService.isLoggedIn(role: 'pilgrim')
+          ? await ApiService.fetchUserProfile()
+          : null;
+      if (!mounted) return;
+      setState(() {
+        _currentRole = UserRole.pilgrimUser;
+        _currentIndex = 0;
+        _isEditingRejectedKyc = false;
+        _currentUserData = pilgrimProfile != null
+            ? {...pilgrimProfile, 'is_guest': false}
+            : null;
+      });
+    }
+  }
+
+  Future<bool> _verifyAgentBiometrics() async {
+    try {
+      final canCheck = await _localAuth.canCheckBiometrics ||
+          await _localAuth.isDeviceSupported();
+      if (!canCheck) return true;
+      return await _localAuth.authenticate(
+        localizedReason: 'Unlock your UmrahaGo Partner Agency Portal',
+      );
+    } catch (_) {
+      return true;
+    }
+  }
+
+  List<Widget> _getPilgrimPages() {
     return [
       HomeScreen(
         userData: _currentUserData,
       ),
       BookingsScreen(
-        isGuest: isGuest,
+        isGuest: _isGuestPilgrim,
       ),
       WishlistScreen(
         onExplorePackagesTap: () => setState(() => _currentIndex = 0),
-        isGuest: isGuest,
+        isGuest: _isGuestPilgrim,
       ),
       ProfileScreen(
         userData: _currentUserData,
-        onViewAllBookingsTap: () => setState(() => _currentIndex = 1),
+        onViewAllBookingsTap: () => _handleTabTap(1, false),
         currentRole: _currentRole,
         onSwitchRole: _switchUserRole,
       ),
@@ -203,6 +359,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       const AgentAnalyticsScreen(),
       AgentProfileScreen(
         userData: _currentUserData,
+        onSwitchToPilgrimMode: () => _switchUserRole(UserRole.pilgrimUser),
+        onLogoutAgent: _logoutAgentToPilgrimMode,
       ),
     ];
   }
@@ -210,16 +368,53 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   Widget build(BuildContext context) {
     final isAgent = _currentRole == UserRole.travelAgent;
+
+    if (isAgent) {
+      final verificationStatus =
+      (_currentUserData?['verification_status'] ?? 'Draft').toString();
+
+      if (verificationStatus == 'Draft' || _isEditingRejectedKyc) {
+        return AgentRegistrationScreen(
+          initialAgencyData: _currentUserData,
+          onSwitchToPilgrim: () => _switchUserRole(UserRole.pilgrimUser),
+          onLogoutAgent: _logoutAgentToPilgrimMode,
+          onKycSubmitted: (submittedAgency) {
+            setState(() {
+              _isEditingRejectedKyc = false;
+              _currentUserData = {
+                ...?_currentUserData,
+                ...submittedAgency,
+                'verification_status':
+                submittedAgency['verification_status'] ?? 'Pending_Review',
+              };
+            });
+          },
+        );
+      }
+
+      if (verificationStatus != 'Approved') {
+        return AgentKycReviewGateScreen(
+          agencyData: _currentUserData ?? const <String, dynamic>{},
+          isRefreshing: _isRefreshingAgentGate,
+          onRefreshStatus: _refreshAgentApprovalStatus,
+          onEditResubmitKyc: () {
+            setState(() => _isEditingRejectedKyc = true);
+          },
+          onSwitchToPilgrim: () => _switchUserRole(UserRole.pilgrimUser),
+          onLogoutAgent: _logoutAgentToPilgrimMode,
+        );
+      }
+    }
+
     final pages = isAgent ? _getAgentPages() : _getPilgrimPages();
 
-    // Ensure _currentIndex is within bounds when switching roles
     if (_currentIndex >= pages.length) {
       _currentIndex = 0;
     }
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      extendBody: true, // Content extends behind navigation bar
+      extendBody: true,
       drawer: _buildAppDrawer(),
       body: IndexedStack(
         index: _currentIndex,
@@ -229,7 +424,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  // Full-Width Edge-To-Edge Glassy Bottom Navigation Bar (Frosted Translucent Glass)
   Widget _buildRoundedSquareBottomNavBar(bool isAgent) {
     final items = isAgent ? _getAgentNavItems() : _getPilgrimNavItems();
     final itemCount = items.length;
@@ -239,10 +433,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.78), // Ultra Translucent Frosted Glass
+            color: Colors.white.withValues(alpha: 0.78),
             border: Border(
               top: BorderSide(
-                color: Colors.white.withValues(alpha: 0.95), // Glassy top rim highlight
+                color: Colors.white.withValues(alpha: 0.95),
                 width: 1.2,
               ),
             ),
@@ -271,7 +465,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   return Stack(
                     alignment: Alignment.center,
                     children: [
-                      // Sliding ROUNDED SQUARE Green Box
                       AnimatedAlign(
                         duration: const Duration(milliseconds: 280),
                         curve: Curves.easeOutCubic,
@@ -287,7 +480,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                                 borderRadius: BorderRadius.circular(14),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: AppColors.primary.withOpacity(0.30),
+                                    color: AppColors.primary
+                                        .withValues(alpha: 0.30),
                                     blurRadius: 8,
                                     offset: const Offset(0, 3),
                                   ),
@@ -297,8 +491,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                           ),
                         ),
                       ),
-
-                      // Foreground Nav Bar Items Row
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: List.generate(itemCount, (index) {
@@ -307,18 +499,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
                           return Expanded(
                             child: InkWell(
-                              onTap: () {
-                                setState(() {
-                                  _currentIndex = index;
-                                });
-                              },
+                              onTap: () => _handleTabTap(index, isAgent),
                               splashColor: Colors.transparent,
                               highlightColor: Colors.transparent,
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  // Icon Center Box
                                   SizedBox(
                                     height: 26,
                                     child: Center(
@@ -331,14 +518,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                                       ),
                                     ),
                                   ),
-
                                   const SizedBox(height: 6),
-
-                                  // Typography Label Below Icon
                                   FittedBox(
                                     fit: BoxFit.scaleDown,
                                     child: AnimatedDefaultTextStyle(
-                                      duration: const Duration(milliseconds: 200),
+                                      duration:
+                                      const Duration(milliseconds: 200),
                                       style: TextStyle(
                                         color: isSelected
                                             ? Colors.white
@@ -349,7 +534,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                                             : FontWeight.w500,
                                         letterSpacing: 0.1,
                                       ),
-                                      child: Text((item['label'] ?? '').toString()),
+                                      child: Text(
+                                        (item['label'] ?? '').toString(),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -369,49 +556,24 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  List<Map<String, dynamic>> _getPilgrimNavItems() {
+  List<JsonMap> _getPilgrimNavItems() {
     return const [
-      {
-        'label': 'Home',
-        'icon': HugeIcons.strokeRoundedHome01,
-      },
-      {
-        'label': 'Bookings',
-        'icon': HugeIcons.strokeRoundedTicket01,
-      },
-      {
-        'label': 'Wishlist',
-        'icon': HugeIcons.strokeRoundedFavourite,
-      },
-      {
-        'label': 'Profile',
-        'icon': HugeIcons.strokeRoundedUserCircle,
-      },
+      {'label': 'Home', 'icon': HugeIcons.strokeRoundedHome01},
+      {'label': 'Bookings', 'icon': HugeIcons.strokeRoundedTicket01},
+      {'label': 'Wishlist', 'icon': HugeIcons.strokeRoundedFavourite},
+      {'label': 'Profile', 'icon': HugeIcons.strokeRoundedUserCircle},
     ];
   }
 
-  List<Map<String, dynamic>> _getAgentNavItems() {
+  List<JsonMap> _getAgentNavItems() {
     return const [
-      {
-        'label': 'Dashboard',
-        'icon': HugeIcons.strokeRoundedHome01,
-      },
-      {
-        'label': 'Packages',
-        'icon': HugeIcons.strokeRoundedLuggage01,
-      },
-      {
-        'label': 'Analytics',
-        'icon': HugeIcons.strokeRoundedAnalyticsUp,
-      },
-      {
-        'label': 'Profile',
-        'icon': HugeIcons.strokeRoundedUserCircle,
-      },
+      {'label': 'Dashboard', 'icon': HugeIcons.strokeRoundedHome01},
+      {'label': 'Packages', 'icon': HugeIcons.strokeRoundedLuggage01},
+      {'label': 'Analytics', 'icon': HugeIcons.strokeRoundedAnalyticsUp},
+      {'label': 'Profile', 'icon': HugeIcons.strokeRoundedUserCircle},
     ];
   }
 
-  // App Drawer Component
   Widget _buildAppDrawer() {
     final isAgent = _currentRole == UserRole.travelAgent;
 
@@ -419,7 +581,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       backgroundColor: AppColors.surface,
       child: Column(
         children: [
-          // Drawer Header
           Container(
             width: double.infinity,
             padding: EdgeInsets.only(
@@ -467,12 +628,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 const SizedBox(height: 16),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.18),
+                    color: Colors.white.withValues(alpha: 0.18),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                        color: AppColors.royalGold.withOpacity(0.5)),
+                      color: AppColors.royalGold.withValues(alpha: 0.5),
+                    ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -497,25 +659,25 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               ],
             ),
           ),
-
-          // Drawer List Options
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 8),
               children: [
                 ListTile(
-                  leading: const Icon(Icons.swap_horiz_rounded,
-                      color: AppColors.primary),
+                  leading: const Icon(
+                    Icons.swap_horiz_rounded,
+                    color: AppColors.primary,
+                  ),
                   title: Text(
                     isAgent
                         ? 'Switch to Pilgrim Mode'
-                        : 'Switch to Partner Portal',
+                        : 'Partner With Us / Agent Login',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   subtitle: Text(
                     isAgent
-                        ? 'Browse as Pilgrim'
-                        : 'Manage agency packages & sales',
+                        ? 'Browse packages as Pilgrim'
+                        : 'Manage agency packages & CRM leads',
                     style: const TextStyle(fontSize: 11),
                   ),
                   onTap: () {
@@ -527,35 +689,43 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 ),
                 const Divider(),
                 ListTile(
-                  leading: const Icon(Icons.home_outlined,
-                      color: AppColors.primary),
+                  leading: const Icon(
+                    Icons.home_outlined,
+                    color: AppColors.primary,
+                  ),
                   title: const Text('Home'),
                   onTap: () {
                     Navigator.pop(context);
                     setState(() => _currentIndex = 0);
                   },
                 ),
-                ListTile(
-                  leading: const Icon(Icons.work_outline,
-                      color: AppColors.primary),
-                  title: const Text('Packages'),
-                  onTap: () {
-                    Navigator.pop(context);
-                    setState(() => _currentIndex = 1);
-                  },
-                ),
+                if (isAgent)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.work_outline,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text('My Packages'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      setState(() => _currentIndex = 1);
+                    },
+                  ),
                 ListTile(
                   leading: Image.asset(
                     'assets/images/bot.png',
                     width: 22,
                     height: 22,
                     errorBuilder: (context, error, stackTrace) => const Icon(
-                        Icons.auto_awesome_rounded,
-                        color: AppColors.primary),
+                      Icons.auto_awesome_rounded,
+                      color: AppColors.primary,
+                    ),
                   ),
                   title: const Text('Umrah AI Assistant'),
-                  subtitle: const Text('Ask bot & compare packages',
-                      style: TextStyle(fontSize: 10.5)),
+                  subtitle: const Text(
+                    'Ask bot & compare packages',
+                    style: TextStyle(fontSize: 10.5),
+                  ),
                   onTap: () {
                     Navigator.pop(context);
                     Navigator.of(context).push(
@@ -567,47 +737,57 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 ),
                 if (!isAgent)
                   ListTile(
-                    leading: const Icon(Icons.confirmation_number_outlined,
-                        color: AppColors.primary),
+                    leading: const Icon(
+                      Icons.confirmation_number_outlined,
+                      color: AppColors.primary,
+                    ),
                     title: const Text('Bookings'),
                     onTap: () {
                       Navigator.pop(context);
-                      setState(() => _currentIndex = 2);
+                      _handleTabTap(1, isAgent);
                     },
                   ),
                 if (isAgent)
                   ListTile(
-                    leading: const Icon(Icons.analytics_outlined,
-                        color: AppColors.primary),
-                    title: const Text('Analytics'),
+                    leading: const Icon(
+                      Icons.analytics_outlined,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text('Analytics & Funnel'),
                     onTap: () {
                       Navigator.pop(context);
-                      setState(() => _currentIndex = 2);
+                      _handleTabTap(2, isAgent);
                     },
                   ),
                 if (!isAgent)
                   ListTile(
-                    leading: const Icon(Icons.favorite_outline,
-                        color: AppColors.primary),
+                    leading: const Icon(
+                      Icons.favorite_outline,
+                      color: AppColors.primary,
+                    ),
                     title: const Text('Wishlist'),
                     onTap: () {
                       Navigator.pop(context);
-                      setState(() => _currentIndex = 3);
+                      _handleTabTap(2, isAgent);
                     },
                   ),
                 ListTile(
-                  leading: const Icon(Icons.person_outline,
-                      color: AppColors.primary),
+                  leading: const Icon(
+                    Icons.person_outline,
+                    color: AppColors.primary,
+                  ),
                   title: const Text('Profile'),
                   onTap: () {
                     Navigator.pop(context);
-                    setState(() => _currentIndex = isAgent ? 3 : 4);
+                    _handleTabTap(3, isAgent);
                   },
                 ),
                 const Divider(),
                 ListTile(
-                  leading: const Icon(Icons.headset_mic_outlined,
-                      color: AppColors.secondary),
+                  leading: const Icon(
+                    Icons.headset_mic_outlined,
+                    color: AppColors.secondary,
+                  ),
                   title: const Text('24/7 Pilgrim Support'),
                   onTap: () {
                     Navigator.pop(context);
@@ -627,109 +807,230 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  void _showStartupLoginModal() {
-    showModalBottomSheet(
-      context: context,
-      isDismissible: false,
-      enableDrag: false,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _StartupLoginModalContent(
-        onLoginSuccess: (userObj) {
-          Navigator.of(context).pop();
-          setState(() {
-            _currentUserData = userObj;
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: const Color(0xFF064E3B),
-              content: Text(
-                '🎉 Welcome, ${userObj['full_name']}! All screens are unlocked.',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          );
-        },
-      ),
+  Future<void> _showStartupLoginModal({int? onSuccessTab}) async {
+    final userObj = await MainNavigationScreen.showQuickOtpDialog(
+      context,
+      isAgentLogin: false,
     );
+    if (userObj != null && mounted) {
+      setState(() {
+        _currentUserData = {...userObj, 'is_guest': false};
+        if (onSuccessTab != null) {
+          _currentIndex = onSuccessTab;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          content: Text(
+            'Welcome, ${userObj['full_name'] ?? 'Pilgrim'}! Wishlist & journeys synced.',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
+    }
   }
 }
 
 class _StartupLoginModalContent extends StatefulWidget {
-  final Function(Map<String, dynamic> userData) onLoginSuccess;
+  final bool isAgentLogin;
+  final ValueChanged<JsonMap> onLoginSuccess;
 
-  const _StartupLoginModalContent({required this.onLoginSuccess});
+  const _StartupLoginModalContent({
+    required this.onLoginSuccess,
+    this.isAgentLogin = false,
+  });
 
   @override
   State<_StartupLoginModalContent> createState() =>
       __StartupLoginModalContentState();
 }
 
-class __StartupLoginModalContentState
-    extends State<_StartupLoginModalContent> {
+class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
+  static const int _otpLength = 6;
+  static final Map<String, DateTime> _cooldownExpiryByMobile = {};
+
   final _formKey = GlobalKey<FormState>();
   final _fullNameController = TextEditingController();
   final _mobileController = TextEditingController();
+  final _nameFocusNode = FocusNode();
 
+  bool _needsFullName = false;
   bool _isOtpStep = false;
   bool _isLoading = false;
+  int _cooldownSeconds = 0;
+  Timer? _cooldownTimer;
 
-  final _otp1Controller = TextEditingController(text: '1');
-  final _otp2Controller = TextEditingController(text: '2');
-  final _otp3Controller = TextEditingController(text: '3');
-  final _otp4Controller = TextEditingController(text: '4');
+  double? _detectedLat;
+  double? _detectedLng;
+  String? _detectedCity;
+  String? _detectedState;
 
-  final _otp1FocusNode = FocusNode();
-  final _otp2FocusNode = FocusNode();
-  final _otp3FocusNode = FocusNode();
-  final _otp4FocusNode = FocusNode();
+  // 6-Digit OTP Controllers & FocusNodes
+  late final List<TextEditingController> _otpControllers =
+  List.generate(_otpLength, (_) => TextEditingController());
+  late final List<FocusNode> _otpFocusNodes =
+  List.generate(_otpLength, (_) => FocusNode());
+  late final List<FocusNode> _otpKeyListenerNodes =
+  List.generate(_otpLength, (_) => FocusNode());
 
-  @override
-  void dispose() {
-    _fullNameController.dispose();
-    _mobileController.dispose();
-    _otp1Controller.dispose();
-    _otp2Controller.dispose();
-    _otp3Controller.dispose();
-    _otp4Controller.dispose();
-    _otp1FocusNode.dispose();
-    _otp2FocusNode.dispose();
-    _otp3FocusNode.dispose();
-    _otp4FocusNode.dispose();
-    super.dispose();
+  String get _prefsMobileKey =>
+      widget.isAgentLogin ? 'last_agent_mobile' : 'last_pilgrim_mobile';
+
+  String _cooldownKeyFor(String rawMobile) {
+    final rolePrefix = widget.isAgentLogin ? 'agent' : 'pilgrim';
+    final clean = rawMobile.replaceAll(RegExp(r'\D'), '');
+    return '$rolePrefix:$clean';
   }
 
-  void _sendOtp() {
-    if (_formKey.currentState!.validate()) {
-      setState(() {
-        _isOtpStep = true;
-        _otp1Controller.text = '1';
-        _otp2Controller.text = '2';
-        _otp3Controller.text = '3';
-        _otp4Controller.text = '4';
+  int _remainingSecondsForMobile(String rawMobile) {
+    final clean = rawMobile.replaceAll(RegExp(r'\D'), '');
+    if (clean.length != 10) return 0;
+
+    final expiry = _cooldownExpiryByMobile[_cooldownKeyFor(clean)];
+    if (expiry == null) return 0;
+
+    final diff = expiry.difference(DateTime.now()).inSeconds;
+    if (diff <= 0) {
+      _cooldownExpiryByMobile.remove(_cooldownKeyFor(clean));
+      return 0;
+    }
+    return diff;
+  }
+
+  void _syncTimerToCurrentMobile() {
+    _cooldownTimer?.cancel();
+    final remaining = _remainingSecondsForMobile(_mobileController.text);
+    if (mounted) {
+      setState(() => _cooldownSeconds = remaining);
+    }
+    if (remaining > 0) {
+      _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        final rem = _remainingSecondsForMobile(_mobileController.text);
+        setState(() => _cooldownSeconds = rem);
+        if (rem <= 0) {
+          timer.cancel();
+        }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF064E3B),
-          duration: const Duration(seconds: 4),
-          content: Text(
-            '📲 OTP sent to +91 ${_mobileController.text}! Default OTP is 1234',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-          ),
-        ),
-      );
     }
   }
 
-  void _verifyAndFinish() {
-    final enteredOtp =
-        '${_otp1Controller.text}${_otp2Controller.text}${_otp3Controller.text}${_otp4Controller.text}';
-    if (enteredOtp.length < 4) {
+  void _registerCooldownForMobile(String forMobile, int seconds) {
+    if (seconds <= 0) {
+      _cooldownExpiryByMobile.remove(_cooldownKeyFor(forMobile));
+    } else {
+      _cooldownExpiryByMobile[_cooldownKeyFor(forMobile)] =
+          DateTime.now().add(Duration(seconds: seconds));
+    }
+    _syncTimerToCurrentMobile();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prefillRememberedMobile();
+    _detectSilentGpsLocation();
+  }
+
+  Future<void> _prefillRememberedMobile() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedMobile = prefs.getString(_prefsMobileKey) ?? '';
+      if (savedMobile.length == 10 && mounted) {
+        setState(() {
+          _mobileController.text = savedMobile;
+        });
+        _syncTimerToCurrentMobile();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _rememberVerifiedMobile(String mobile) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsMobileKey, mobile);
+    } catch (_) {}
+  }
+
+  Future<void> _detectSilentGpsLocation() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return;
+      }
+
+      Position? pos = await Geolocator.getLastKnownPosition();
+      pos ??= await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(milliseconds: 3500),
+        ),
+      );
+
+      if (mounted) {
+        setState(() {
+          _detectedLat = pos!.latitude;
+          _detectedLng = pos.longitude;
+        });
+      }
+
+      final geo = await _reverseGeocodeLatLng(pos.latitude, pos.longitude);
+      if (mounted) {
+        setState(() {
+          if ((geo['city'] ?? '').isNotEmpty) {
+            _detectedCity = geo['city'];
+          }
+          if ((geo['state'] ?? '').isNotEmpty) {
+            _detectedState = geo['state'];
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _cooldownTimer?.cancel();
+    _fullNameController.dispose();
+    _mobileController.dispose();
+    _nameFocusNode.dispose();
+    for (final c in _otpControllers) {
+      c.dispose();
+    }
+    for (final f in _otpFocusNodes) {
+      f.dispose();
+    }
+    for (final k in _otpKeyListenerNodes) {
+      k.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _sendOtp() async {
+    if (!_isOtpStep && !_formKey.currentState!.validate()) return;
+    final mobile = _mobileController.text.trim();
+
+    final waitForThisNumber = _remainingSecondsForMobile(mobile);
+    if (waitForThisNumber > 0) {
+      _syncTimerToCurrentMobile();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFFDC2626),
-          content: Text('Please enter 4-digit OTP',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+        SnackBar(
+          backgroundColor: const Color(0xFFB45309),
+          content: Text(
+            'Please wait ${waitForThisNumber}s before resending OTP to +91 $mobile.',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
         ),
       );
       return;
@@ -737,81 +1038,268 @@ class __StartupLoginModalContentState
 
     setState(() => _isLoading = true);
 
-    final userObj = <String, dynamic>{
-      'full_name': _fullNameController.text.trim(),
-      'mobile': _mobileController.text.trim(),
-      'is_verified': true,
-      'is_guest': false,
-    };
+    final res = widget.isAgentLogin
+        ? await ApiService.sendAgentOtp(
+      mobile: mobile,
+      city: _detectedCity,
+      state: _detectedState,
+      latitude: _detectedLat,
+      longitude: _detectedLng,
+    )
+        : await ApiService.sendPilgrimOtp(
+      mobile: mobile,
+      fullName: _needsFullName ? _fullNameController.text.trim() : null,
+      city: _detectedCity,
+      state: _detectedState,
+      latitude: _detectedLat,
+      longitude: _detectedLng,
+    );
 
-    Future.delayed(const Duration(milliseconds: 500), () {
-      if (mounted) {
-        widget.onLoginSuccess(userObj);
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (res != null &&
+        res['success'] != true &&
+        res['is_new_user'] == true &&
+        !widget.isAgentLogin) {
+      setState(() => _needsFullName = true);
+      Future.delayed(const Duration(milliseconds: 120), () {
+        if (mounted) FocusScope.of(context).requestFocus(_nameFocusNode);
+      });
+      return;
+    }
+
+    if (res != null && res['success'] == true) {
+      final serverCooldown =
+          int.tryParse('${res['cooldown_seconds'] ?? 60}') ?? 60;
+      _registerCooldownForMobile(mobile, serverCooldown);
+
+      setState(() {
+        _isOtpStep = true;
+        for (final c in _otpControllers) {
+          c.clear();
+        }
+      });
+      Future.delayed(const Duration(milliseconds: 120), () {
+        if (mounted) FocusScope.of(context).requestFocus(_otpFocusNodes[0]);
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          duration: const Duration(seconds: 3),
+          content: Text(
+            (res['message'] ?? '6-digit OTP sent via SMS to +91 $mobile')
+                .toString(),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+        ),
+      );
+    } else {
+      final waitSec = int.tryParse('${res?['cooldown_seconds'] ?? 0}') ?? 0;
+      if (waitSec > 0) {
+        _registerCooldownForMobile(mobile, waitSec);
       }
-    });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(
+            ApiService.lastError.isNotEmpty
+                ? ApiService.lastError
+                : 'Could not send OTP. Please check your connection and try again.',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+        ),
+      );
+    }
   }
 
-  Widget _buildOtpDigitBox({
-    required TextEditingController controller,
-    required FocusNode focusNode,
-    required FocusNode? nextFocusNode,
-    required FocusNode? prevFocusNode,
-  }) {
-    return SizedBox(
-      width: 50,
-      height: 50,
-      child: TextFormField(
-        controller: controller,
-        focusNode: focusNode,
-        keyboardType: TextInputType.number,
-        textAlign: TextAlign.center,
-        maxLength: 1,
-        style: const TextStyle(
-          fontSize: 20,
-          fontWeight: FontWeight.bold,
-          color: Color(0xFF064E3B),
-        ),
-        decoration: InputDecoration(
-          counterText: '',
-          filled: true,
-          fillColor: const Color(0xFFF8FAFC),
-          contentPadding: EdgeInsets.zero,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFF064E3B), width: 2.0),
+  Future<void> _verifyAndFinish() async {
+    final enteredOtp = _otpControllers.map((c) => c.text.trim()).join();
+    if (enteredOtp.length < _otpLength) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFDC2626),
+          content: Text(
+            'Please enter the complete 6-digit SMS OTP',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
         ),
-        onChanged: (val) {
-          if (val.isNotEmpty && nextFocusNode != null) {
-            FocusScope.of(context).requestFocus(nextFocusNode);
-          } else if (val.isEmpty && prevFocusNode != null) {
-            FocusScope.of(context).requestFocus(prevFocusNode);
-          }
-        },
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    final mobile = _mobileController.text.trim();
+
+    final res = widget.isAgentLogin
+        ? await ApiService.verifyAgentOtp(mobile: mobile, otp: enteredOtp)
+        : await ApiService.verifyPilgrimOtp(
+      mobile: mobile,
+      otp: enteredOtp,
+      city: _detectedCity,
+      state: _detectedState,
+      latitude: _detectedLat,
+      longitude: _detectedLng,
+    );
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (res != null && res['success'] == true) {
+      _cooldownExpiryByMobile.remove(_cooldownKeyFor(mobile));
+      await _rememberVerifiedMobile(mobile);
+      final payload = widget.isAgentLogin
+          ? JsonMap.from((res['agency'] as Map?) ?? {})
+          : JsonMap.from((res['user'] as Map?) ?? {});
+      payload['is_verified'] = true;
+      payload['is_guest'] = false;
+      widget.onLoginSuccess(payload);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(
+            ApiService.lastError.isNotEmpty
+                ? ApiService.lastError
+                : 'Incorrect or expired OTP.',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Spreads pasted / SMS-autofilled 6-digit codes OR advances single digits cleanly
+  void _handleOtpChanged(int index, String rawVal) {
+    final digits = rawVal.replaceAll(RegExp(r'\D'), '');
+
+    if (digits.length > 1) {
+      for (int i = 0; i < _otpLength; i++) {
+        _otpControllers[i].text = i < digits.length ? digits[i] : '';
+      }
+      if (digits.length >= _otpLength) {
+        FocusScope.of(context).unfocus();
+      } else {
+        FocusScope.of(context).requestFocus(_otpFocusNodes[digits.length]);
+      }
+      setState(() {});
+      return;
+    }
+
+    if (digits.length == 1) {
+      if (_otpControllers[index].text != digits) {
+        _otpControllers[index].value = TextEditingValue(
+          text: digits,
+          selection: const TextSelection.collapsed(offset: 1),
+        );
+      }
+      if (index < _otpLength - 1) {
+        FocusScope.of(context).requestFocus(_otpFocusNodes[index + 1]);
+      } else {
+        FocusScope.of(context).unfocus();
+      }
+    } else if (digits.isEmpty && index > 0) {
+      FocusScope.of(context).requestFocus(_otpFocusNodes[index - 1]);
+    }
+  }
+
+  Widget _buildOtpDigitBox(int index) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: SizedBox(
+          height: 48,
+          child: KeyboardListener(
+            focusNode: _otpKeyListenerNodes[index],
+            onKeyEvent: (event) {
+              if (event is KeyDownEvent &&
+                  event.logicalKey == LogicalKeyboardKey.backspace &&
+                  _otpControllers[index].text.isEmpty &&
+                  index > 0) {
+                _otpControllers[index - 1].clear();
+                FocusScope.of(context).requestFocus(_otpFocusNodes[index - 1]);
+              }
+            },
+            child: TextFormField(
+              controller: _otpControllers[index],
+              focusNode: _otpFocusNodes[index],
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              autofillHints: index == 0 ? const [AutofillHints.oneTimeCode] : null,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(index == 0 ? _otpLength : 1),
+              ],
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF064E3B),
+              ),
+              decoration: InputDecoration(
+                counterText: '',
+                filled: true,
+                fillColor: const Color(0xFFF8FAFC),
+                contentPadding: EdgeInsets.zero,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(
+                    color: Color(0xFF064E3B),
+                    width: 2.0,
+                  ),
+                ),
+              ),
+              onChanged: (val) => _handleOtpChanged(index, val),
+            ),
+          ),
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final titleLabel = widget.isAgentLogin
+        ? (_isOtpStep ? 'Verify Partner OTP' : 'Travel Partner Portal')
+        : (_isOtpStep
+        ? 'Verify Mobile OTP'
+        : (_needsFullName
+        ? 'Complete Quick Sign Up'
+        : 'Quick Mobile Sign In'));
+
+    final subtitleLabel = _isOtpStep
+        ? 'Enter the 6-digit OTP sent via SMS to +91 ${_mobileController.text}'
+        : (_needsFullName
+        ? 'New number detected! Enter your name to receive SMS OTP'
+        : (widget.isAgentLogin
+        ? 'Enter your registered 10-digit mobile number to continue'
+        : 'Enter your 10-digit mobile number to receive an SMS OTP'));
+
     return Container(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 24,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      decoration: const BoxDecoration(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: const Color(0xFFD4AF37).withValues(alpha: 0.50),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF064E3B).withValues(alpha: 0.20),
+            blurRadius: 28,
+            spreadRadius: 2,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
       child: Form(
         key: _formKey,
@@ -820,25 +1308,33 @@ class __StartupLoginModalContentState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Logo & Title
               Row(
-                children: const [
-                  CrescentMosqueLogo(size: 36),
-                  SizedBox(width: 10),
-                  Text(
-                    'UmrahaGo',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF064E3B),
+                children: [
+                  const CrescentMosqueLogo(size: 36),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.isAgentLogin ? 'UmrahaGo Partner' : 'UmrahaGo',
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF064E3B),
+                      ),
                     ),
+                  ),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: Color(0xFF64756A),
+                      size: 22,
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
               const SizedBox(height: 14),
-
               Text(
-                _isOtpStep ? 'Verify 4-Digit OTP' : 'Quick Sign In',
+                titleLabel,
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -850,60 +1346,105 @@ class __StartupLoginModalContentState
                 children: [
                   Expanded(
                     child: Text(
-                      _isOtpStep
-                          ? 'Code sent to +91 ${_mobileController.text}'
-                          : 'Enter your name and mobile number to receive OTP',
+                      subtitleLabel,
                       style: const TextStyle(
-                          fontSize: 12, color: Color(0xFF64756A)),
+                        fontSize: 12,
+                        color: Color(0xFF64756A),
+                      ),
                     ),
                   ),
                   if (_isOtpStep)
                     IconButton(
-                      icon: const Icon(Icons.edit_rounded,
-                          color: Color(0xFF064E3B), size: 18),
-                      onPressed: () => setState(() => _isOtpStep = false),
+                      icon: const Icon(
+                        Icons.edit_rounded,
+                        color: Color(0xFF064E3B),
+                        size: 18,
+                      ),
+                      onPressed: () {
+                        setState(() => _isOtpStep = false);
+                        _syncTimerToCurrentMobile();
+                      },
                     ),
                 ],
               ),
-
-              const SizedBox(height: 18),
-
-              if (!_isOtpStep) ...[
-                // Full Name Input
-                TextFormField(
-                  controller: _fullNameController,
-                  textCapitalization: TextCapitalization.words,
-                  style:
-                      const TextStyle(fontSize: 13, color: Color(0xFF173B2B)),
-                  decoration: InputDecoration(
-                    labelText: 'Full Name *',
-                    prefixIcon: const Icon(Icons.person_rounded,
-                        color: Color(0xFF064E3B), size: 20),
-                    filled: true,
-                    fillColor: const Color(0xFFF8FAFC),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                    ),
+              if (_detectedLat != null && _detectedLng != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE3F5EC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF86EFAC)),
                   ),
-                  validator: (val) => val == null || val.trim().isEmpty
-                      ? 'Please enter your full name'
-                      : null,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.my_location_rounded,
+                        size: 13,
+                        color: Color(0xFF064E3B),
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _detectedCity != null && _detectedCity!.isNotEmpty
+                              ? 'GPS Active: $_detectedCity${_detectedState != null && _detectedState!.isNotEmpty ? ", $_detectedState" : ""}'
+                              : 'GPS Coordinates Detected',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF064E3B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 14),
-
-                // Mobile Number Input
+              ],
+              const SizedBox(height: 16),
+              if (!_isOtpStep) ...[
                 TextFormField(
                   controller: _mobileController,
                   keyboardType: TextInputType.phone,
+                  maxLength: 10,
+                  onChanged: (_) {
+                    if (_needsFullName) {
+                      setState(() => _needsFullName = false);
+                    }
+                    _syncTimerToCurrentMobile();
+                  },
                   style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF173B2B)),
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF173B2B),
+                  ),
                   decoration: InputDecoration(
+                    counterText: '',
                     labelText: 'Mobile Number *',
-                    prefixIcon: const Icon(Icons.phone_android_rounded,
-                        color: Color(0xFF064E3B), size: 20),
+                    prefixText: '+91 ',
+                    prefixIcon: const Icon(
+                      Icons.sms_outlined,
+                      color: Color(0xFF064E3B),
+                      size: 20,
+                    ),
+                    suffixIcon: _mobileController.text.isNotEmpty
+                        ? IconButton(
+                      icon: const Icon(
+                        Icons.clear_rounded,
+                        size: 18,
+                        color: Color(0xFF94A3B8),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _mobileController.clear();
+                          _needsFullName = false;
+                        });
+                        _syncTimerToCurrentMobile();
+                      },
+                    )
+                        : null,
                     filled: true,
                     fillColor: const Color(0xFFF8FAFC),
                     border: OutlineInputBorder(
@@ -912,22 +1453,62 @@ class __StartupLoginModalContentState
                     ),
                   ),
                   validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Please enter mobile number';
-                    }
-                    if (val.trim().length < 10) {
-                      return 'Enter valid 10-digit mobile';
+                    final digits = (val ?? '').replaceAll(RegExp(r'\D'), '');
+                    if (digits.length != 10) {
+                      return 'Enter a valid 10-digit mobile number';
                     }
                     return null;
                   },
                 ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  child: (_needsFullName && !widget.isAgentLogin)
+                      ? Padding(
+                    padding: const EdgeInsets.only(top: 14),
+                    child: TextFormField(
+                      controller: _fullNameController,
+                      focusNode: _nameFocusNode,
+                      textCapitalization: TextCapitalization.words,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF173B2B),
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'Your Full Name *',
+                        hintText: 'e.g. Mohammed Farooq',
+                        prefixIcon: const Icon(
+                          Icons.person_rounded,
+                          color: Color(0xFF064E3B),
+                          size: 20,
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFFF0FDF4),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide:
+                          const BorderSide(color: Color(0xFF86EFAC)),
+                        ),
+                      ),
+                      validator: (val) {
+                        if (_needsFullName &&
+                            (val == null || val.trim().isEmpty)) {
+                          return 'Please enter your full name';
+                        }
+                        return null;
+                      },
+                    ),
+                  )
+                      : const SizedBox.shrink(),
+                ),
                 const SizedBox(height: 18),
-
                 SizedBox(
                   width: double.infinity,
                   height: 50,
                   child: ElevatedButton(
-                    onPressed: _sendOtp,
+                    onPressed:
+                    (_isLoading || _cooldownSeconds > 0) ? null : _sendOtp,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF064E3B),
                       foregroundColor: Colors.white,
@@ -935,82 +1516,47 @@ class __StartupLoginModalContentState
                         borderRadius: BorderRadius.circular(16),
                       ),
                     ),
-                    child: const Text(
-                      'Get OTP',
-                      style: TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.bold),
+                    child: _isLoading
+                        ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                        : Text(
+                      _cooldownSeconds > 0
+                          ? 'Resend to this number in ${_cooldownSeconds}s'
+                          : (_needsFullName ? 'Send SMS OTP' : 'Get OTP'),
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
               ] else ...[
-                // Default OTP Tag Badge
-                Container(
-                  width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFFDE68A)),
-                  ),
+                AutofillGroup(
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: const [
-                      Icon(Icons.key_rounded,
-                          size: 16, color: Color(0xFFB45309)),
-                      SizedBox(width: 6),
-                      Text(
-                        'Default Test OTP: 1234',
-                        style: TextStyle(
-                          color: Color(0xFFB45309),
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
+                    children:
+                    List.generate(_otpLength, (idx) => _buildOtpDigitBox(idx)),
                   ),
-                ),
-                const SizedBox(height: 16),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _buildOtpDigitBox(
-                      controller: _otp1Controller,
-                      focusNode: _otp1FocusNode,
-                      nextFocusNode: _otp2FocusNode,
-                      prevFocusNode: null,
-                    ),
-                    _buildOtpDigitBox(
-                      controller: _otp2Controller,
-                      focusNode: _otp2FocusNode,
-                      nextFocusNode: _otp3FocusNode,
-                      prevFocusNode: _otp1FocusNode,
-                    ),
-                    _buildOtpDigitBox(
-                      controller: _otp3Controller,
-                      focusNode: _otp3FocusNode,
-                      nextFocusNode: _otp4FocusNode,
-                      prevFocusNode: _otp2FocusNode,
-                    ),
-                    _buildOtpDigitBox(
-                      controller: _otp4Controller,
-                      focusNode: _otp4FocusNode,
-                      nextFocusNode: null,
-                      prevFocusNode: _otp3FocusNode,
-                    ),
-                  ],
                 ),
                 const SizedBox(height: 12),
-
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: _sendOtp,
-                    child: const Text(
-                      "Didn't receive OTP? Resend",
+                    onPressed:
+                    (_isLoading || _cooldownSeconds > 0) ? null : _sendOtp,
+                    child: Text(
+                      _cooldownSeconds > 0
+                          ? 'Resend OTP in ${_cooldownSeconds}s'
+                          : "Didn't receive OTP? Resend",
                       style: TextStyle(
-                        color: Color(0xFF064E3B),
+                        color: _cooldownSeconds > 0
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF064E3B),
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
                       ),
@@ -1018,7 +1564,6 @@ class __StartupLoginModalContentState
                   ),
                 ),
                 const SizedBox(height: 14),
-
                 SizedBox(
                   width: double.infinity,
                   height: 50,
@@ -1033,18 +1578,20 @@ class __StartupLoginModalContentState
                     ),
                     child: _isLoading
                         ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
                         : const Text(
-                            'Verify OTP & Open App',
-                            style: TextStyle(
-                                fontSize: 15, fontWeight: FontWeight.bold),
-                          ),
+                      'Verify & Continue',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ),
               ],

@@ -1,14 +1,16 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../theme/app_theme.dart';
 import '../../services/api_service.dart';
 import '../../widgets/login_prompt_sheet.dart';
 import '../../widgets/package_comparison_ai_sheet.dart';
+import 'bookings_screen.dart';
+
+typedef JsonMap = Map<String, dynamic>;
 
 class PackageDetailScreen extends StatefulWidget {
-  final Map<String, dynamic> packageItem;
-  final List<Map<String, dynamic>>? allPackagesList;
+  final JsonMap packageItem;
+  final List<JsonMap>? allPackagesList;
   final bool isGuest;
 
   const PackageDetailScreen({
@@ -24,30 +26,99 @@ class PackageDetailScreen extends StatefulWidget {
 
 class _PackageDetailScreenState extends State<PackageDetailScreen> {
   bool _isFavorite = false;
-  Map<String, dynamic>? _liveDetailMap;
+  JsonMap? _activeJourney;
+  JsonMap? _liveDetailMap;
+  JsonMap? _cachedPilgrimProfile;
 
   @override
   void initState() {
     super.initState();
+    _isFavorite = widget.packageItem['is_wishlisted'] == true;
+    final rawAj = widget.packageItem['active_journey'];
+    if (rawAj is Map) {
+      _activeJourney = JsonMap.from(rawAj);
+    }
     _loadFullDetail();
   }
 
-  Future<void> _loadFullDetail() async {
-    final rawId = widget.packageItem['id'] ?? widget.packageItem['package_id'];
-    if (rawId != null) {
-      final intId = int.tryParse(rawId.toString());
-      if (intId != null) {
-        final detail = await ApiService.fetchPackageDetail(intId);
-        if (detail != null && mounted) {
-          setState(() {
-            _liveDetailMap = detail;
-          });
-        }
-      }
-    }
+  int? _resolvePackageId([JsonMap? source]) {
+    final map = source ??
+        (_liveDetailMap != null
+            ? <String, dynamic>{...widget.packageItem, ..._liveDetailMap!}
+            : widget.packageItem);
+    final rawId = map['package_id'] ?? map['id'];
+    if (rawId == null) return null;
+    return int.tryParse(rawId.toString());
   }
 
-  final List<Map<String, dynamic>> _fallbackPackagesList = const [
+  Future<void> _loadFullDetail() async {
+    final intId = _resolvePackageId(widget.packageItem);
+    final localWishIds = await ApiService.getLocalWishlistIds();
+    final profile = await ApiService.fetchUserProfile();
+
+    JsonMap? detail;
+    if (intId != null && intId > 0) {
+      final fetched = await ApiService.fetchPackageDetail(intId);
+      if (fetched != null) {
+        detail = JsonMap.from(fetched);
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      if (profile != null) {
+        _cachedPilgrimProfile = JsonMap.from(profile);
+      }
+      if (detail != null) {
+        _liveDetailMap = detail;
+        final aj = detail['active_journey'];
+        if (aj is Map) {
+          _activeJourney = JsonMap.from(aj);
+        } else if (detail['has_active_enquiry'] == true) {
+          _activeJourney = <String, dynamic>{
+            'has_active_thread': true,
+            'stage': (detail['active_pipeline_stage'] ?? 'ENQUIRY').toString(),
+            'ticket_code': (detail['active_enquiry_code'] ?? 'ENQ').toString(),
+            'status_label':
+            (detail['active_status_label'] ?? 'Enquiry Submitted')
+                .toString(),
+          };
+        } else {
+          _activeJourney = null;
+        }
+      }
+      if (intId != null) {
+        _isFavorite =
+            (detail?['is_wishlisted'] == true) || localWishIds.contains(intId);
+      }
+    });
+  }
+
+  String _formatReadableDate(String? rawDate, {DateTime? fallbackDate}) {
+    const List<String> months = <String>[
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    if (rawDate != null &&
+        rawDate.trim().isNotEmpty &&
+        rawDate.trim().toLowerCase() != 'null') {
+      final clean = rawDate.trim();
+      final parsed = DateTime.tryParse(
+          clean.length >= 10 ? clean.substring(0, 10) : clean);
+      if (parsed != null) {
+        final dd = parsed.day.toString().padLeft(2, '0');
+        return '$dd ${months[parsed.month - 1]} ${parsed.year}';
+      }
+      return clean;
+    }
+    if (fallbackDate != null) {
+      final dd = fallbackDate.day.toString().padLeft(2, '0');
+      return '$dd ${months[fallbackDate.month - 1]} ${fallbackDate.year}';
+    }
+    return 'Upcoming Batch';
+  }
+
+  final List<JsonMap> _fallbackPackagesList = const <JsonMap>[
     {
       'title': 'Economy Umrah Package',
       'category': 'Economy',
@@ -59,20 +130,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       'meals': 'Meals\nIncluded',
       'price': '₹48,999',
       'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-    },
-    {
-      'title': 'Economy Super Saver Package',
-      'category': 'Economy',
-      'departureCity': 'Mumbai',
-      'availableSeatsCount': '12',
-      'makkahNights': '4 Nights\nMakkah',
-      'madinahNights': '3 Nights\nMadinah',
-      'transport': 'Shared\nBus',
-      'meals': 'Meals\nIncluded',
-      'price': '₹44,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1565552645632-d725f8bfc19a?q=80&w=600',
+      'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
     },
     {
       'title': 'Standard Umrah Package',
@@ -85,20 +143,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       'meals': 'Meals\nIncluded',
       'price': '₹54,500',
       'imageUrl':
-          'https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=600',
-    },
-    {
-      'title': 'Chennai Special Umrah Package',
-      'category': 'Standard',
-      'departureCity': 'Chennai',
-      'availableSeatsCount': '14',
-      'makkahNights': '4 Nights\nMakkah',
-      'madinahNights': '4 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹56,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
+      'https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=600',
     },
     {
       'title': 'Premium Umrah Package',
@@ -111,62 +156,357 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       'meals': 'Meals\nIncluded',
       'price': '₹1,19,999',
       'imageUrl':
-          'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?q=80&w=600',
-    },
-    {
-      'title': 'Deluxe Umrah Package',
-      'category': 'Deluxe',
-      'departureCity': 'New Delhi',
-      'availableSeatsCount': '8',
-      'makkahNights': '5 Nights\nMakkah',
-      'madinahNights': '5 Nights\nMadinah',
-      'transport': 'Private\nTransport',
-      'meals': 'Meals\nIncluded',
-      'price': '₹1,59,999',
-      'imageUrl':
-          'https://images.unsplash.com/photo-1618773928121-c32242e63f39?q=80&w=600',
+      'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?q=80&w=600',
     },
   ];
 
+  String _bottomButtonLabel() {
+    if (_activeJourney == null) {
+      return 'Request Enquiry & Booking';
+    }
+    final stage = (_activeJourney?['stage'] ?? 'ENQUIRY').toString();
+    final code = (_activeJourney?['ticket_code'] ?? '').toString();
+    if (stage == 'BOOKING') {
+      return 'Booking Confirmed ($code) • View Ticket';
+    }
+    if (stage == 'LEAD') {
+      return 'Lead In Progress ($code) • Track Journey';
+    }
+    return 'Enquiry Active ($code) • View Status';
+  }
+
+  IconData _bottomButtonIcon() {
+    if (_activeJourney == null) {
+      return Icons.assignment_turned_in_rounded;
+    }
+    final stage = (_activeJourney?['stage'] ?? 'ENQUIRY').toString();
+    if (stage == 'BOOKING') {
+      return Icons.verified_rounded;
+    }
+    if (stage == 'LEAD') {
+      return Icons.timeline_rounded;
+    }
+    return Icons.hourglass_top_rounded;
+  }
+
+  void _openMyJourneysTrackerScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const Scaffold(
+          body: SafeArea(
+            child: BookingsScreen(isGuest: false),
+          ),
+        ),
+      ),
+    ).then((_) => _loadFullDetail());
+  }
+
+  /// Shown when an active thread (ENQUIRY / LEAD / BOOKING) already exists on this package!
+  void _showActivePipelineLockSheet(
+      BuildContext parentContext,
+      JsonMap item,
+      String formattedPrice,
+      ) {
+    final aj = _activeJourney;
+    if (aj == null) return;
+
+    final stage = (aj['stage'] ?? 'ENQUIRY').toString();
+    final code = (aj['ticket_code'] ?? '').toString();
+    final statusLabel = (aj['status_label'] ?? 'In Progress').toString();
+    final seats = int.tryParse('${aj['seats'] ?? 1}') ?? 1;
+    final pkgTitle =
+    (item['pkg_name'] ?? item['title'] ?? 'Umrah Package').toString();
+    final agencyName = (item['agency_name'] ??
+        (item['agency'] is Map ? item['agency']['agency_name'] : null) ??
+        'Verified Partner')
+        .toString();
+
+    String explanation;
+    if (stage == 'BOOKING') {
+      explanation =
+      'You already have a Confirmed Booking ($code) for $seats seat(s) on this package. Open My Journeys to view your live tracking timeline or contact $agencyName directly via Call or WhatsApp.';
+    } else if (stage == 'LEAD') {
+      final docLbl = (aj['document_label'] ?? 'Docs Pending').toString();
+      final payLbl = (aj['payment_label'] ?? 'Payment Pending').toString();
+      explanation =
+      'Your request is actively in Lead stage ($code • $docLbl • $payLbl). New duplicate enquiries are locked while your booking is being processed—use Direct Agency Support in My Journeys to coordinate documents or seat changes.';
+    } else {
+      explanation =
+      'Your enquiry ($code) is active and queued with $agencyName. To prevent duplicate requests, only one active enquiry is allowed per package until completed or closed.';
+    }
+
+    showModalBottomSheet(
+      context: parentContext,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppColors.islamicMist,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.softGreen),
+                    ),
+                    child: Text(
+                      code,
+                      style: const TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: stage == 'BOOKING'
+                          ? const Color(0xFFDCFCE7)
+                          : (stage == 'LEAD'
+                          ? const Color(0xFFE0F2FE)
+                          : const Color(0xFFFEF3C7)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      style: TextStyle(
+                        color: stage == 'BOOKING'
+                            ? const Color(0xFF15803D)
+                            : (stage == 'LEAD'
+                            ? const Color(0xFF0369A1)
+                            : const Color(0xFFB45309)),
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                pkgTitle,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                explanation,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF475569),
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    _openMyJourneysTrackerScreen();
+                  },
+                  icon: const Icon(Icons.timeline_rounded, size: 19),
+                  label: const Text(
+                    'Track Live Status in My Journeys',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF064E3B),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              // ONLY allow updating notes/seats while still in Stage 1 (ENQUIRY)
+              if (stage == 'ENQUIRY') ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 42,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetCtx);
+                      _openEnquirySubmissionSheet(
+                        parentContext,
+                        item,
+                        formattedPrice,
+                        isPreferenceUpdate: true,
+                      );
+                    },
+                    icon: const Icon(Icons.edit_note_rounded, size: 18),
+                    label: Text(
+                      'Update Seats or Note on $code',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF064E3B),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _handleBottomCtaTap(
+      BuildContext parentContext,
+      JsonMap item,
+      String formattedPrice,
+      ) async {
+    final hasPilgrimJwt = await ApiService.isLoggedIn(role: 'pilgrim');
+    if (!parentContext.mounted) return;
+
+    if (widget.isGuest || !hasPilgrimJwt) {
+      LoginPromptSheet.show(
+        parentContext,
+        title: 'Log In to Request Enquiry',
+        message:
+        'Please log in or create a pilgrim account with OTP to submit package enquiries and track updates.',
+      );
+      return;
+    }
+
+    // Re-sync detail once logged in so `_activeJourney` is 100% fresh
+    await _loadFullDetail();
+    if (!parentContext.mounted) return;
+
+    if (_activeJourney != null) {
+      _showActivePipelineLockSheet(parentContext, item, formattedPrice);
+      return;
+    }
+
+    await _openEnquirySubmissionSheet(parentContext, item, formattedPrice);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final item = _liveDetailMap != null
-        ? {...widget.packageItem, ..._liveDetailMap!}
+    final JsonMap item = _liveDetailMap != null
+        ? <String, dynamic>{...widget.packageItem, ..._liveDetailMap!}
         : widget.packageItem;
-    final catalogList = (widget.allPackagesList != null &&
-            widget.allPackagesList!.isNotEmpty)
+    final List<JsonMap> catalogList = (widget.allPackagesList != null &&
+        widget.allPackagesList!.isNotEmpty)
         ? widget.allPackagesList!
         : _fallbackPackagesList;
 
-    final String title = (item['title'] ?? item['package_name'] ?? 'Premium Umrah – Dec Batch').toString();
-    final String agencyName = (item['agency_name'] ?? item['agencyName'] ?? item['agency'] ?? 'Noor Travels Bangalore').toString();
-    
-    final String durationDays = (item['duration_days'] ?? item['durationDays'] ?? item['duration'] ?? '15').toString().replaceAll(RegExp(r'[^0-9]'), '');
+    final String title = (item['pkg_name'] ??
+        item['title'] ??
+        item['package_name'] ??
+        'Umrah Package')
+        .toString();
+    final String agencyName = (item['agency_name'] ??
+        item['agencyName'] ??
+        (item['agency'] is Map ? item['agency']['agency_name'] : null) ??
+        'Verified Partner')
+        .toString();
+
+    final String durationDays = (item['trip_duration'] ??
+        item['duration_days'] ??
+        item['durationDays'] ??
+        item['duration'] ??
+        '15')
+        .toString()
+        .replaceAll(RegExp(r'[^0-9]'), '');
     final int totalDays = int.tryParse(durationDays) ?? 15;
-    final int makDays = int.tryParse((item['makkah_days'] ?? item['makkahDays'] ?? item['makkahNights'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 7;
-    final int madDays = int.tryParse((item['madinah_days'] ?? item['madinahDays'] ?? item['madinahNights'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 7;
 
-    final String depDate = (item['departure_date'] ?? item['departureDate'] ?? '20 Dec 2026').toString();
-    final String retDate = (item['return_date'] ?? item['returnDate'] ?? '03 Jan 2027').toString();
+    final int makDays = int.tryParse((item['makkah_nights'] ??
+        item['makkah_days'] ??
+        item['makkahDays'] ??
+        item['makkahNights'] ??
+        '')
+        .toString()
+        .replaceAll(RegExp(r'[^0-9]'), '')) ??
+        (totalDays ~/ 2);
+    final int madDays = int.tryParse((item['madinah_nights'] ??
+        item['madinah_days'] ??
+        item['madinahDays'] ??
+        item['madinahNights'] ??
+        '')
+        .toString()
+        .replaceAll(RegExp(r'[^0-9]'), '')) ??
+        (totalDays - makDays);
 
-    final String seats = (item['available_seats'] ?? item['availableSeats'] ?? item['availableSeatsCount'] ?? '24').toString();
-    final String rating = (item['rating'] ?? '4.8').toString();
-    final String reviewsCount = (item['reviews_count'] ?? item['reviewsCount'] ?? '312').toString();
-    final String bookedCount = (item['pilgrims_booked'] ?? item['pilgrimsBooked'] ?? '256+').toString();
+    final rawDepIso = (item['dept_date'] ??
+        item['departure_date'] ??
+        item['departureDate'] ??
+        '')
+        .toString();
+    final parsedDep = rawDepIso.length >= 10
+        ? DateTime.tryParse(rawDepIso.substring(0, 10))
+        : null;
+    final String depDate = _formatReadableDate(rawDepIso);
+    final String retDate = _formatReadableDate(
+      (item['return_date'] ?? item['returnDate'])?.toString(),
+      fallbackDate: parsedDep?.add(Duration(days: totalDays)),
+    );
 
-    final String city = (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai').toString();
-    final String state = (item['departureState'] ?? item['departure_state'] ?? 'Maharashtra').toString();
-    final String category = (item['category'] ?? 'Standard').toString();
+    final String seats = (item['available_seats'] ??
+        item['availableSeats'] ??
+        item['availableSeatsCount'] ??
+        '20')
+        .toString();
+
+    final String city = (item['dept_city'] ??
+        item['departureCity'] ??
+        item['departure_city'] ??
+        'Bengaluru')
+        .toString();
+    final String state = (item['dept_state'] ??
+        item['departureState'] ??
+        item['departure_state'] ??
+        'Karnataka')
+        .toString();
+    final String category =
+    (item['pkg_cat'] ?? item['category'] ?? 'Standard').toString();
 
     String formatIndianCurrency(dynamic priceVal) {
-      if (priceVal == null) return '₹ 1,28,000';
+      if (priceVal == null) return '₹ 75,000';
       double numVal = 0.0;
       if (priceVal is num) {
         numVal = priceVal.toDouble();
       } else {
         numVal = double.tryParse(
-                priceVal.toString().replaceAll(RegExp(r'[^0-9.]'), '')) ??
-            128000.0;
+            priceVal.toString().replaceAll(RegExp(r'[^0-9.]'), '')) ??
+            75000.0;
       }
 
       final int valInt = numVal.round();
@@ -176,13 +516,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         return '₹ $digits';
       }
 
-      String lastThree = digits.substring(digits.length - 3);
+      final String lastThree = digits.substring(digits.length - 3);
       String otherDigits = digits.substring(0, digits.length - 3);
 
       String formattedOther = '';
       while (otherDigits.length > 2) {
         formattedOther =
-            ',${otherDigits.substring(otherDigits.length - 2)}$formattedOther';
+        ',${otherDigits.substring(otherDigits.length - 2)}$formattedOther';
         otherDigits = otherDigits.substring(0, otherDigits.length - 2);
       }
       formattedOther = '$otherDigits$formattedOther';
@@ -190,42 +530,67 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       return '₹ $formattedOther,$lastThree';
     }
 
-    final String priceStr = formatIndianCurrency(item['price']);
+    final String priceStr =
+    formatIndianCurrency(item['package_price'] ?? item['price']);
+
+    final rawMakkahStay =
+    (item['makkah_nights'] ?? item['makkahNights'] ?? '').toString().trim();
+    final makkahBadgeText = RegExp(r'^\d+$').hasMatch(rawMakkahStay)
+        ? '$rawMakkahStay Nights • Makkah'
+        : (rawMakkahStay.isNotEmpty
+        ? rawMakkahStay
+        : '$makDays Nights • Makkah');
+
+    final rawMadinahStay = (item['madinah_nights'] ?? item['madinahNights'] ?? '')
+        .toString()
+        .trim();
+    final madinahBadgeText = RegExp(r'^\d+$').hasMatch(rawMadinahStay)
+        ? '$rawMadinahStay Nights • Madinah'
+        : (rawMadinahStay.isNotEmpty
+        ? rawMadinahStay
+        : '$madDays Nights • Madinah');
 
     return Scaffold(
-      backgroundColor: AppColors.background, // Warm Creamy Ivory (#FAF7F2)
+      backgroundColor: AppColors.background,
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
-          // Creamy Warm Ivory Header App Bar (Stays Creamy When Scrolled)
           SliverAppBar(
             pinned: true,
-            backgroundColor: AppColors.background, // Warm Creamy Ivory (#FAF7F2)
-            surfaceTintColor: Colors.transparent, // Prevents scrolled-under color shift
-            scrolledUnderElevation: 0, // Keeps exact same creamy background when scrolled
+            backgroundColor: AppColors.background,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
             elevation: 0,
             title: Text(
               title,
               style: const TextStyle(
-                color: Color(0xFF064E3B), // Deep Emerald Text
+                color: Color(0xFF064E3B),
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
               ),
             ),
             leading: IconButton(
-              icon: const Icon(Icons.arrow_back, color: Color(0xFF064E3B), size: 20),
+              icon: const Icon(Icons.arrow_back,
+                  color: Color(0xFF064E3B), size: 20),
               onPressed: () => Navigator.pop(context),
             ),
             actions: [
               IconButton(
                 icon: const Icon(Icons.share_outlined,
                     color: Color(0xFF064E3B), size: 20),
-                onPressed: () {
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(
+                      text:
+                      '$title by $agencyName ($totalDays Days from $city) — $priceStr on UmrahaGo',
+                    ),
+                  );
+                  if (!context.mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       backgroundColor: Color(0xFF064E3B),
                       content: Text(
-                        'Package link copied to clipboard! Share with family & friends.',
+                        'Package details copied to clipboard! Share with family & friends.',
                       ),
                     ),
                   );
@@ -236,35 +601,45 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   _isFavorite
                       ? Icons.favorite_rounded
                       : Icons.favorite_border_rounded,
-                  color: _isFavorite ? const Color(0xFFEF4444) : const Color(0xFF064E3B),
+                  color: _isFavorite
+                      ? const Color(0xFFEF4444)
+                      : const Color(0xFF064E3B),
                   size: 20,
                 ),
-                onPressed: () {
-                  if (widget.isGuest) {
+                onPressed: () async {
+                  final loggedIn = await ApiService.isLoggedIn(role: 'pilgrim');
+                  if (!context.mounted) return;
+                  if (widget.isGuest || !loggedIn) {
                     LoginPromptSheet.show(
                       context,
                       title: 'Save Package to Wishlist',
                       message:
-                          'Log in or register your account to save your favorite Umrah packages.',
+                      'Log in or register your pilgrim account to save your favorite Umrah packages.',
                     );
                     return;
                   }
-                  setState(() {
-                    _isFavorite = !_isFavorite;
-                  });
+                  final pkgId = _resolvePackageId(item);
+                  if (pkgId != null && pkgId > 0) {
+                    final nowSaved = await ApiService.toggleWishlist(pkgId);
+                    if (mounted) {
+                      setState(() => _isFavorite = nowSaved);
+                    }
+                  } else {
+                    setState(() => _isFavorite = !_isFavorite);
+                  }
                 },
               ),
             ],
           ),
 
-          // 1. Header Info (Title, Agency, Rating)
+          // 1. Header Info
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0, bottom: 12.0),
+              padding: const EdgeInsets.only(
+                  left: 16.0, right: 16.0, top: 16.0, bottom: 12.0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // 1. PACKAGE TITLE
                   Text(
                     title,
                     style: const TextStyle(
@@ -275,24 +650,24 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                       height: 1.2,
                     ),
                   ),
-
                   const SizedBox(height: 4),
-
-                  // 2. AGENCY NAME WITH BLUE VERIFIED CHECKMARK
                   Row(
                     children: [
-                      Text(
-                        'by $agencyName',
-                        style: const TextStyle(
-                          color: Color(0xFF334155),
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'by $agencyName',
+                          style: const TextStyle(
+                            color: Color(0xFF334155),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       const SizedBox(width: 5),
                       const Icon(
                         Icons.verified_rounded,
-                        color: Color(0xFF2563EB), // Bright Blue Checkmark
+                        color: Color(0xFF2563EB),
                         size: 16,
                       ),
                     ],
@@ -302,17 +677,19 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ),
           ),
 
-          // 2. ELEGANT DURATION & DATES CARD
+          // 2. DURATION & DATES CARD
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+              padding:
+              const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                  border:
+                  Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.03),
@@ -323,12 +700,10 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                 ),
                 child: Column(
                   children: [
-                    // ROW 1: 3 COLUMNS (DURATION, MAKKAH, MADINA)
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        // COLUMN 1: DURATION
                         Expanded(
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -378,11 +753,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                             ],
                           ),
                         ),
-
-                        Container(height: 26, width: 1, color: const Color(0xFFE2E8F0)),
+                        Container(
+                            height: 26,
+                            width: 1,
+                            color: const Color(0xFFE2E8F0)),
                         const SizedBox(width: 4),
-
-                        // COLUMN 2: MAKKAH STAY
                         Expanded(
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -432,11 +807,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                             ],
                           ),
                         ),
-
-                        Container(height: 26, width: 1, color: const Color(0xFFE2E8F0)),
+                        Container(
+                            height: 26,
+                            width: 1,
+                            color: const Color(0xFFE2E8F0)),
                         const SizedBox(width: 4),
-
-                        // COLUMN 3: MADINA STAY
                         Expanded(
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -488,18 +863,14 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         ),
                       ],
                     ),
-
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 10.0),
                       child: Divider(height: 1, color: Color(0xFFF1F5F9)),
                     ),
-
-                    // ROW 2: 2 CENTERED COLUMNS (DEPARTURE & ARRIVAL)
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        // Departure
                         Expanded(
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -549,11 +920,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                             ],
                           ),
                         ),
-
-                        Container(height: 26, width: 1, color: const Color(0xFFE2E8F0)),
+                        Container(
+                            height: 26,
+                            width: 1,
+                            color: const Color(0xFFE2E8F0)),
                         const SizedBox(width: 4),
-
-                        // Arrival
                         Expanded(
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -611,15 +982,15 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ),
           ),
 
-          // 3. SINGLE ROW: PRICE (LEFT) & SEATS LEFT BADGE (RIGHT) WITH NO BG
+          // 3. SINGLE ROW: PRICE & SEATS LEFT
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 12.0, bottom: 8.0),
+              padding: const EdgeInsets.only(
+                  left: 16.0, right: 16.0, top: 12.0, bottom: 8.0),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  // LEFT SIDE: Single Line Price Text
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
@@ -644,14 +1015,14 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                       ),
                     ],
                   ),
-
-                  // RIGHT SIDE: Soft Green Seats Left Badge
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7), // Soft mint green
+                      color: const Color(0xFFDCFCE7),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFBBF7D0), width: 1.2),
+                      border: Border.all(
+                          color: const Color(0xFFBBF7D0), width: 1.2),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -678,14 +1049,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ),
           ),
 
-          // 4. REST OF PACKAGE DETAILS CONTENT
+          // 4. HOTELS, INCLUSIONS, ZIYARAT & AI COMPARE
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.all(16.0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // 1. MAKKAH HOTEL STAY CARD WITH DYNAMIC DATA
                   const Text(
                     'Makkah Hotel Accommodation',
                     style: TextStyle(
@@ -695,36 +1065,32 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-
                   _buildHotelCard(
-                    hotelName: (item['makkah_hotel'] ??
-                            item['makkahHotel'] ??
-                            'Pullman Zamzam Makkah (5-Star)')
+                    hotelName: ((item['makkah_hotel'] ?? item['makkahHotel'] ?? '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty
+                        ? (item['makkah_hotel'] ?? item['makkahHotel'])
+                        : 'Pullman Zamzam Makkah')
                         .toString(),
-                    stayDuration: (item['makkah_nights'] ??
-                            item['makkahNights'] ??
-                            'Makkah Al-Mukarramah')
-                        .toString(),
+                    stayDuration: makkahBadgeText,
                     imageAsset: 'assets/images/makka.jpg',
                     imageUrl: ApiService.getImageUrl(
                         (item['makkah_image_url'] ?? item['cover_image_url'])
                             ?.toString()),
                     distanceLabel: 'Distance to Kaaba (Masjid Al-Haram)',
                     distanceText:
-                        '📍 ${(item['makkah_distance'] ?? item['makkahDistance'] ?? '100 meters')}',
+                    '📍 ${((item['makkah_distance'] ?? item['makkahDistance'] ?? '').toString().trim().isNotEmpty ? (item['makkah_distance'] ?? item['makkahDistance']) : '300m to Haram')}',
                     distanceBg: const Color(0xFFDCFCE7),
                     distanceColor: const Color(0xFF166534),
-                    amenities: const [
+                    amenities: const <String>[
                       'Direct Haram Access',
-                      'Kaaba View Rooms',
+                      'AC Rooms',
                       'Free Wi-Fi',
-                      'Buffet Breakfast'
+                      'Indian Meals'
                     ],
                   ),
-
                   const SizedBox(height: 20),
-
-                  // 2. MADINAH HOTEL STAY CARD WITH DYNAMIC DATA
                   const Text(
                     'Madinah Hotel Accommodation',
                     style: TextStyle(
@@ -734,37 +1100,35 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-
                   _buildHotelCard(
-                    hotelName: (item['madinah_hotel'] ??
-                            item['madinahHotel'] ??
-                            'Anwar Al Madinah Mövenpick (5-Star)')
+                    hotelName: ((item['madinah_hotel'] ??
+                        item['madinahHotel'] ??
+                        '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty
+                        ? (item['madinah_hotel'] ?? item['madinahHotel'])
+                        : 'Anwar Al Madinah Mövenpick')
                         .toString(),
-                    stayDuration: (item['madinah_nights'] ??
-                            item['madinahNights'] ??
-                            'Madinah Al-Munawwarah')
-                        .toString(),
+                    stayDuration: madinahBadgeText,
                     imageAsset: 'assets/images/madina.jpg',
                     imageUrl: ApiService.getImageUrl(
                         (item['madinah_image_url'] ?? item['cover_image_url'])
                             ?.toString()),
                     distanceLabel:
-                        'Distance to Roza Mubarak (Masjid An-Nabawi)',
+                    'Distance to Roza Mubarak (Masjid An-Nabawi)',
                     distanceText:
-                        '📍 ${(item['madinah_distance'] ?? item['madinahDistance'] ?? '150 meters')}',
+                    '📍 ${((item['madinah_distance'] ?? item['madinahDistance'] ?? '').toString().trim().isNotEmpty ? (item['madinah_distance'] ?? item['madinahDistance']) : '250m to Masjid an-Nabawi')}',
                     distanceBg: const Color(0xFFFEF3C7),
                     distanceColor: const Color(0xFFD97706),
-                    amenities: const [
-                      'Roza Mubarak View',
-                      'Ladies Gate Proximity',
+                    amenities: const <String>[
+                      'Masjid Proximity',
+                      'Ladies Gate Access',
                       'Free Wi-Fi',
                       'Buffet Dining'
                     ],
                   ),
-
                   const SizedBox(height: 22),
-
-                  // Package Highlights List (Dynamic Data Binding)
                   const Text(
                     'Key Inclusions & Highlights',
                     style: TextStyle(
@@ -774,37 +1138,35 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-
                   _buildInclusionRow(
                       '✈ Round-Trip Flight Tickets Included (From $city, $state)'),
                   _buildInclusionRow(
                       '📄 Saudi E-Visa & Medical Insurance Processing Included'),
-                  _buildInclusionRow(
-                      '🏨 Hotel Accommodation Included'),
+                  _buildInclusionRow('🏨 Hotel Accommodation Included'),
                   _buildInclusionRow(
                       '🚌 Transport: ${(item['transport_type'] ?? item['transport'] ?? 'Private Bus Transfer')}'),
                   _buildInclusionRow(
-                      '🕌 Guided Historic Ziyarat Tours in Makkah & Madinah'),
+                      '🍽 Meals: ${(item['meals_plan'] ?? item['meals'] ?? 'Indian Buffet Meals')}'),
                   _buildInclusionRow(
-                      '👳 Dedicated Islamic Scholar & Tour Leader Support'),
-
+                      '🕌 Guided Historic Ziyarat Tours in Makkah & Madinah'),
                   const SizedBox(height: 18),
 
-                  // REDESIGNED LUXURY FREE COMPLIMENTARY ZIYARAT & EXCURSIONS CARD
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [Color(0xFFFFFDF5), Color(0xFFFEFCE8)],
+                        colors: <Color>[Color(0xFFFFFDF5), Color(0xFFFEFCE8)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFFDE68A), width: 1.4),
+                      border: Border.all(
+                          color: const Color(0xFFFDE68A), width: 1.4),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFD97706).withOpacity(0.08),
+                          color:
+                          const Color(0xFFD97706).withValues(alpha: 0.08),
                           blurRadius: 12,
                           offset: const Offset(0, 4),
                         ),
@@ -813,7 +1175,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // HEADER: SPARKLE BADGE + TITLE + 100% FREE PILL
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -844,11 +1205,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                               ],
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFDCFCE7),
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFBBF7D0), width: 1),
+                                border: Border.all(
+                                    color: const Color(0xFFBBF7D0), width: 1),
                               ),
                               child: const Text(
                                 '100% FREE',
@@ -861,10 +1224,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                             ),
                           ],
                         ),
-
                         const SizedBox(height: 14),
-
-                        // 2-COLUMN GRID OF COMPLIMENTARY EXCURSIONS
                         Column(
                           children: [
                             Row(
@@ -940,17 +1300,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                             ),
                           ],
                         ),
-
                         const SizedBox(height: 14),
-
-                        // FOOTER BANNER INSIDE CARD
                         Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF0FDF4),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFBBF7D0), width: 1),
+                            border: Border.all(
+                                color: const Color(0xFFBBF7D0), width: 1),
                           ),
                           child: const Row(
                             children: [
@@ -979,7 +1338,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
 
                   const SizedBox(height: 22),
 
-                  // 🤖 AI PACKAGE COMPARISON SECTION (Clean Card + 3D Compare Button + Animated Loader)
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1001,8 +1359,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-
-                      // AI Comparison Card
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 12),
@@ -1013,7 +1369,8 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                               color: const Color(0xFFD1E7D5), width: 1.2),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF064E3B).withOpacity(0.06),
+                              color: const Color(0xFF064E3B)
+                                  .withValues(alpha: 0.06),
                               blurRadius: 10,
                               offset: const Offset(0, 4),
                             ),
@@ -1021,14 +1378,13 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         ),
                         child: Row(
                           children: [
-                            // bot.png standalone icon on left
                             Image.asset(
                               'assets/images/bot.png',
                               width: 32,
                               height: 32,
                               fit: BoxFit.contain,
                               errorBuilder: (context, error, stackTrace) =>
-                                  const Icon(
+                              const Icon(
                                 Icons.auto_awesome_rounded,
                                 color: Color(0xFF064E3B),
                                 size: 26,
@@ -1058,23 +1414,25 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                                 ],
                               ),
                             ),
-                            // 3D Bot Icon Theme Compare Button
                             Container(
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
-                                  colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+                                  colors: <Color>[
+                                    Color(0xFF2563EB),
+                                    Color(0xFF1D4ED8)
+                                  ],
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                 ),
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: Colors.white.withOpacity(0.9),
+                                  color: Colors.white.withValues(alpha: 0.9),
                                   width: 1.2,
                                 ),
                                 boxShadow: [
                                   BoxShadow(
                                     color: const Color(0xFF1D4ED8)
-                                        .withOpacity(0.40),
+                                        .withValues(alpha: 0.40),
                                     blurRadius: 8,
                                     offset: const Offset(0, 4),
                                   ),
@@ -1094,7 +1452,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                                   child: const Padding(
                                     padding: EdgeInsets.symmetric(
                                         horizontal: 14, vertical: 8),
-                                    child: const Text(
+                                    child: Text(
                                       'Compare',
                                       style: TextStyle(
                                         color: Colors.white,
@@ -1113,16 +1471,14 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ],
                   ),
 
-                  const SizedBox(height: 80), // Extra bottom padding for floating bottom bar
+                  const SizedBox(height: 80),
                 ],
               ),
             ),
           ),
         ],
       ),
-
       extendBody: true,
-      // Floating Bottom Action Buttons (No Outer Card Background)
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.only(left: 16, right: 16, bottom: 12),
@@ -1132,7 +1488,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             child: Container(
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
-                  colors: [Color(0xFF064E3B), Color(0xFF047857)],
+                  colors: <Color>[Color(0xFF064E3B), Color(0xFF047857)],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
@@ -1152,24 +1508,34 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
-                  onTap: () => _showUnifiedEnquiryAndBookingDialog(context),
+                  onTap: () => _handleBottomCtaTap(context, item, priceStr),
                   borderRadius: BorderRadius.circular(16),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: const [
-                      Icon(Icons.assignment_turned_in_rounded,
-                          color: Color(0xFFD4AF37), size: 20),
-                      SizedBox(width: 10),
-                      Text(
-                        'Request Enquiry & Booking',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.3,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          _bottomButtonIcon(),
+                          color: const Color(0xFFD4AF37),
+                          size: 20,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            _bottomButtonLabel(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1180,12 +1546,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     );
   }
 
-  // Animated AI Package Matcher Loader Overlay
   void _showAiFindingLoader(
-    BuildContext context,
-    Map<String, dynamic> item,
-    List<Map<String, dynamic>> catalogList,
-  ) {
+      BuildContext context,
+      JsonMap item,
+      List<JsonMap> catalogList,
+      ) {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -1201,7 +1566,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
               border: Border.all(color: const Color(0xFFD1E7D5), width: 1.5),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF064E3B).withOpacity(0.18),
+                  color: const Color(0xFF064E3B).withValues(alpha: 0.18),
                   blurRadius: 20,
                   offset: const Offset(0, 8),
                 ),
@@ -1210,7 +1575,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Animated Pulsing Bot Icon in Circular Shimmer Ring
                 Stack(
                   alignment: Alignment.center,
                   children: [
@@ -1228,8 +1592,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                       width: 44,
                       height: 44,
                       fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) =>
-                          const Icon(
+                      errorBuilder: (context, error, stackTrace) => const Icon(
                         Icons.auto_awesome_rounded,
                         color: Color(0xFF064E3B),
                         size: 36,
@@ -1237,9 +1600,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 20),
-
                 const Text(
                   'Finding Best Matched Package...',
                   style: TextStyle(
@@ -1249,9 +1610,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   ),
                   textAlign: TextAlign.center,
                 ),
-
                 const SizedBox(height: 6),
-
                 const Text(
                   'Analyzing hotel distances to Kaaba & transparent pricing for you.',
                   style: TextStyle(
@@ -1261,21 +1620,18 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   ),
                   textAlign: TextAlign.center,
                 ),
-
                 const SizedBox(height: 16),
-
-                // AI Engine Active Badge Pill
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF4F9F6),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: const Color(0xFFD1E7D5)),
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: const [
+                    children: [
                       Icon(Icons.auto_awesome_rounded,
                           color: Color(0xFFD4AF37), size: 14),
                       SizedBox(width: 6),
@@ -1297,10 +1653,9 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       },
     );
 
-    // Automatically open comparison sheet after 1.6s loading animation
     Future.delayed(const Duration(milliseconds: 1600), () {
       if (context.mounted) {
-        Navigator.of(context, rootNavigator: true).pop(); // Close loader
+        Navigator.of(context, rootNavigator: true).pop();
         PackageComparisonAiSheet.showForCategory(
           context,
           selectedPackage: item,
@@ -1308,575 +1663,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         );
       }
     });
-  }
-
-  // Package Promo Video & Virtual Tour Section
-  Widget _buildVideoPromoSection(
-      BuildContext context, Map<String, dynamic> item) {
-    final title = (item['title'] ?? 'Umrah Package').toString();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: const [
-            Text(
-              'Package Promo & Virtual Tour',
-              style: TextStyle(
-                color: Color(0xFF0B3B2C),
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            Text(
-              '⏱ 1:15 • HD',
-              style: TextStyle(
-                color: Color(0xFFD97706),
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-
-        // Video Thumbnail Card with Play Button
-        GestureDetector(
-          onTap: () => _playVideoPromoModal(context, title),
-          child: Container(
-            width: double.infinity,
-            height: 180,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFD4AF37), width: 1.2),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF064E3B).withOpacity(0.15),
-                  blurRadius: 12,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Video Background Image
-                  Image.asset(
-                    'assets/images/makka.jpg',
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Image.network(
-                      'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-
-                  // Dark Scrim Overlay
-                  Container(
-                    color: Colors.black.withOpacity(0.40),
-                  ),
-
-                  // Center 3D Glowing Play Button
-                  Center(
-                    child: Container(
-                      width: 58,
-                      height: 58,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFFFF0A5), Color(0xFFEAA72A)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2.0),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.35),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                          BoxShadow(
-                            color: const Color(0xFFEAA72A).withOpacity(0.50),
-                            blurRadius: 16,
-                            spreadRadius: 2,
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.play_arrow_rounded,
-                        color: Color(0xFF064E3B),
-                        size: 34,
-                      ),
-                    ),
-                  ),
-
-                  // Top Video Badge
-                  Positioned(
-                    top: 12,
-                    left: 12,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xB3000000),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                            color: Colors.white.withOpacity(0.3)),
-                      ),
-                      child: Row(
-                        children: const [
-                          Icon(Icons.videocam_rounded,
-                              color: Color(0xFFD4AF37), size: 14),
-                          SizedBox(width: 4),
-                          Text(
-                            'Package Video Preview',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  // Bottom Overlay Tags
-                  Positioned(
-                    bottom: 12,
-                    left: 12,
-                    right: 12,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: const [
-                        Text(
-                          'Tap to Play Hotel & Ziyarat Tour Video',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.bold,
-                            shadows: [
-                              Shadow(blurRadius: 4, color: Colors.black)
-                            ],
-                          ),
-                        ),
-                        Icon(Icons.open_in_full_rounded,
-                            color: Colors.white, size: 16),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  void _playVideoPromoModal(BuildContext context, String packageTitle) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(16),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.black,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
-              boxShadow: [
-                BoxShadow(
-                    color: Colors.black.withOpacity(0.80), blurRadius: 20)
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Modal Top Bar
-                Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.smart_display_rounded,
-                          color: Color(0xFFD4AF37), size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '$packageTitle — Virtual Tour',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close,
-                            color: Colors.white70, size: 20),
-                        onPressed: () => Navigator.pop(context),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Simulated Video Player Frame
-                SizedBox(
-                  height: 220,
-                  width: double.infinity,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Image.asset(
-                        'assets/images/makka.jpg',
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            Image.network(
-                          'https://images.unsplash.com/photo-1591604466107-ec97de577aff?q=80&w=600',
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-
-                      // Video Scrim
-                      Container(color: Colors.black.withOpacity(0.25)),
-
-                      // Video Center Playing Indicator
-                      Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.80),
-                            borderRadius: BorderRadius.circular(30),
-                            border: Border.all(
-                                color: const Color(0xFFD4AF37), width: 1.2),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: const [
-                              SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Color(0xFFD4AF37),
-                                ),
-                              ),
-                              SizedBox(width: 10),
-                              Text(
-                                'Playing Tour Promo Video (HD)...',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      // Bottom Simulated Controls Bar
-                      Positioned(
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 8),
-                          color: Colors.black.withOpacity(0.80),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const LinearProgressIndicator(
-                                value: 0.35,
-                                color: Color(0xFFD4AF37),
-                                backgroundColor: Colors.white24,
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: const [
-                                  Row(
-                                    children: [
-                                      Icon(Icons.pause_rounded,
-                                          color: Colors.white, size: 18),
-                                      SizedBox(width: 8),
-                                      Text(
-                                        '0:26 / 1:15',
-                                        style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 10.5),
-                                      ),
-                                    ],
-                                  ),
-                                  Row(
-                                    children: [
-                                      Icon(Icons.volume_up_rounded,
-                                          color: Colors.white, size: 18),
-                                      SizedBox(width: 12),
-                                      Icon(Icons.fullscreen_rounded,
-                                          color: Colors.white, size: 18),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // 1. Quick 4-Tile Spec Highlights Bar (Industry Standard UI/UX)
-  Widget _buildQuickSpecsBar(Map<String, dynamic> item) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _buildSpecTile(Icons.calendar_month_rounded, 'Duration', '7D / 6N'),
-          _buildSpecDivider(),
-          _buildSpecTile(Icons.hotel_rounded, 'Hotel Rating', '4★ Star'),
-          _buildSpecDivider(),
-          _buildSpecTile(Icons.directions_bus_rounded, 'Transport', 'AC Bus'),
-          _buildSpecDivider(),
-          _buildSpecTile(Icons.restaurant_rounded, 'Catering', '3 Meals'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSpecTile(IconData icon, String label, String value) {
-    return Column(
-      children: [
-        Icon(icon, color: const Color(0xFF064E3B), size: 18),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 10, color: Color(0xFF6B7280)),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF111827)),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSpecDivider() {
-    return Container(
-      height: 28,
-      width: 1,
-      color: const Color(0xFFE5E7EB),
-    );
-  }
-
-  // 2. Day-by-Day Interactive Itinerary Timeline (Live DB Binding & Fallback)
-  Widget _buildItineraryTimeline(Map<String, dynamic> item) {
-    final city =
-        (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai').toString();
-    final rawItineraries = item['itineraries'] as List<dynamic>?;
-
-    if (rawItineraries != null && rawItineraries.isNotEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFE5E7EB)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: List.generate(rawItineraries.length, (index) {
-            final it = Map<String, dynamic>.from(rawItineraries[index] as Map);
-            final dayNum = (it['day_number'] ?? (index + 1)).toString();
-            final title = (it['title'] ?? 'Day $dayNum Journey').toString();
-            final desc = (it['description'] ??
-                    'Guided pilgrimage activities & hotel accommodation.')
-                .toString();
-            final isLast = index == rawItineraries.length - 1;
-
-            return _buildItineraryStep(
-              day: 'DAY $dayNum',
-              title: title,
-              desc: desc,
-              icon: index == 0
-                  ? Icons.flight_land_rounded
-                  : isLast
-                      ? Icons.flight_takeoff_rounded
-                      : Icons.mosque_rounded,
-              isLast: isLast,
-            );
-          }),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildItineraryStep(
-            day: 'DAY 1',
-            title: 'Departure from $city & Arrival in Makkah',
-            desc:
-                'Board flight, arrive at Jeddah Airport, transfer to Makkah hotel, check-in & perform First Umrah at Masjid Al-Haram.',
-            icon: Icons.flight_land_rounded,
-            isLast: false,
-          ),
-          _buildItineraryStep(
-            day: 'DAY 2-3',
-            title: 'Makkah Prayers & Taif Ziyarat Excursion',
-            desc:
-                'Daily prayers at Al-Masjid Al-Haram. Guided Ziyarat visit to Jabal Al-Nour, Cave of Hira, and Taif Mountain excursion.',
-            icon: Icons.terrain_rounded,
-            isLast: false,
-          ),
-          _buildItineraryStep(
-            day: 'DAY 4',
-            title: 'Haramain Bullet Train Transfer to Madinah',
-            desc:
-                'Checkout Makkah hotel, enjoy high-speed Haramain Express train transfer to Madinah Al-Munawwarah & hotel check-in.',
-            icon: Icons.train_rounded,
-            isLast: false,
-          ),
-          _buildItineraryStep(
-            day: 'DAY 5-6',
-            title: 'Madinah An-Nabawi & Rawdah Sharif Ziyarat',
-            desc:
-                'Prayers at Al-Masjid An-Nabawi, Rawdah Sharif visit, Masjid Quba, Mount Uhud, and Madinah Date Palms Farm.',
-            icon: Icons.mosque_rounded,
-            isLast: false,
-          ),
-          _buildItineraryStep(
-            day: 'DAY 7',
-            title: 'Farewell Ziyarat & Return Departure',
-            desc:
-                'Checkout from Madinah hotel, receive complimentary 5L Zamzam bottle, and transfer to Madinah Airport for return flight.',
-            icon: Icons.flight_takeoff_rounded,
-            isLast: true,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildItineraryStep({
-    required String day,
-    required String title,
-    required String desc,
-    required IconData icon,
-    required bool isLast,
-  }) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: const BoxDecoration(
-                color: Color(0xFF064E3B),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: const Color(0xFFD4AF37), size: 14),
-            ),
-            if (!isLast)
-              Container(
-                width: 2,
-                height: 52,
-                color: const Color(0xFFD1E7D5),
-              ),
-          ],
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFEF3C7),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        day,
-                        style: const TextStyle(
-                          color: Color(0xFFB45309),
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF111827),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  desc,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: Color(0xFF6B7280),
-                    height: 1.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
   }
 
   Widget _buildZiyaratTile({
@@ -1908,11 +1694,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
               color: bgColor,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(
-              icon,
-              color: iconColor,
-              size: 18,
-            ),
+            child: Icon(icon, color: iconColor, size: 18),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -1940,57 +1722,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-
-
-  Widget _buildDetailFeatureCard({
-    required IconData icon,
-    required String title,
-    required String value,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: const BoxDecoration(
-              color: Color(0xFFE8F2EC),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: const Color(0xFF0B3B2C), size: 20),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                      color: Color(0xFF6B7280), fontSize: 10.5),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    color: Color(0xFF111827),
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold,
-                  ),
                 ),
               ],
             ),
@@ -2041,7 +1772,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         border: Border.all(color: const Color(0xFFE5E7EB)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),
@@ -2050,7 +1781,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Hotel Photo Header
           SizedBox(
             width: double.infinity,
             height: 140,
@@ -2059,7 +1789,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
               children: [
                 ClipRRect(
                   borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(16)),
+                  const BorderRadius.vertical(top: Radius.circular(16)),
                   child: Image.asset(
                     imageAsset,
                     fit: BoxFit.cover,
@@ -2077,10 +1807,10 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   top: 10,
                   right: 10,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 4),
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.7),
+                      color: Colors.black.withValues(alpha: 0.7),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
@@ -2096,7 +1826,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
               ],
             ),
           ),
-
           Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -2115,8 +1844,8 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         ),
                       ),
                     ),
-                    Row(
-                      children: const [
+                    const Row(
+                      children: [
                         Icon(Icons.star_rounded,
                             color: Color(0xFFEAA72A), size: 16),
                         Icon(Icons.star_rounded,
@@ -2131,16 +1860,14 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 10),
-
-                // Distance Badge Container
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: distanceBg,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: distanceColor.withOpacity(0.3)),
+                    border:
+                    Border.all(color: distanceColor.withValues(alpha: 0.3)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2165,32 +1892,29 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ],
                   ),
                 ),
-
                 const SizedBox(height: 10),
-
-                // Amenities Chips
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
                   children: amenities
                       .map(
                         (a) => Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF3F4F6),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '• $a',
-                            style: const TextStyle(
-                              color: Color(0xFF4B5563),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF3F4F6),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '• $a',
+                        style: const TextStyle(
+                          color: Color(0xFF4B5563),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
                         ),
-                      )
+                      ),
+                    ),
+                  )
                       .toList(),
                 ),
               ],
@@ -2201,245 +1925,79 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     );
   }
 
-  // Agency Details Card (Ultra-Luxurious Golden Glassmorphism Theme)
-  Widget _buildAgencyDetailsCard(BuildContext context, Map<String, dynamic> item) {
-    final agencyName = (item['agency_name'] ??
-            item['agencyName'] ??
-            item['agency']?['agency_name'] ??
-            'Al-Hidayah Travels & Tours')
-        .toString();
-    final agencyMobile = (item['agency_mobile'] ??
-            item['agency_phone'] ??
-            item['mobile'] ??
-            '+91 98765 43210')
-        .toString();
-    final city =
-        (item['departureCity'] ?? item['departure_city'] ?? 'Mumbai').toString();
-    final state = (item['departureState'] ?? item['departure_state'] ?? 'Maharashtra')
-        .toString();
+  Future<void> _openEnquirySubmissionSheet(
+      BuildContext parentContext,
+      JsonMap item,
+      String formattedPrice, {
+        bool isPreferenceUpdate = false,
+      }) async {
+    final profile =
+        _cachedPilgrimProfile ?? await ApiService.fetchUserProfile();
+    if (!parentContext.mounted) return;
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [
-            Color(0xFFFFFBEB),
-            Color(0xFFFEF3C7),
-            Color(0xFFFDE68A),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFFD4AF37).withOpacity(0.25),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Agency Title Header
-                Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF064E3B), Color(0xFF047857)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                            color: const Color(0xFFD4AF37), width: 1.2),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF064E3B).withOpacity(0.30),
-                            blurRadius: 6,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: const Center(
-                        child: Icon(Icons.business_center_rounded,
-                            color: Color(0xFFD4AF37), size: 22),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  agencyName,
-                                  style: const TextStyle(
-                                    color: Color(0xFF173B2B),
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              const Icon(Icons.verified_rounded,
-                                  color: Color(0xFF16A34A), size: 17),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          const Text(
-                            'Verified UmrahaGo Travel Partner',
-                            style: TextStyle(
-                              color: Color(0xFFB45309),
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 12),
-                const Divider(height: 1, color: Color(0xFFF59E0B)),
-                const SizedBox(height: 12),
-
-                // Address Row
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.location_on_rounded,
-                        color: Color(0xFF064E3B), size: 16),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Branch Office: $city, $state (Licensed Travel Agency)',
-                        style:
-                            const TextStyle(color: Color(0xFF173B2B), fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 8),
-
-                // Mobile Number Row
-                Row(
-                  children: [
-                    const Icon(Icons.phone_iphone_rounded,
-                        color: Color(0xFF064E3B), size: 16),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Mobile: $agencyMobile',
-                      style: const TextStyle(
-                        color: Color(0xFF173B2B),
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-
-                // 3D Call Agency Button Action
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF064E3B), Color(0xFF047857)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                          color: const Color(0xFFD4AF37), width: 1.2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF064E3B).withOpacity(0.30),
-                          blurRadius: 8,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              backgroundColor: Color(0xFF064E3B),
-                              content: Text(
-                                  'Calling Al-Hidayah Travels at +91 98765 43210...'),
-                            ),
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: const [
-                            Icon(Icons.phone_rounded,
-                                color: Color(0xFFD4AF37), size: 18),
-                            SizedBox(width: 8),
-                            Text(
-                              'Call Agency Directly',
-                              style: TextStyle(
-                                color: Color(0xFFD4AF37),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showUnifiedEnquiryAndBookingDialog(BuildContext context) {
-    if (widget.isGuest) {
+    if (profile == null) {
       LoginPromptSheet.show(
-        context,
-        title: 'Log In to Request Enquiry',
+        parentContext,
+        title: 'Session Expired — Please Log In',
         message:
-            'Please log in or create a pilgrim account to submit booking enquiries.',
+        'Please verify your mobile number to submit your enquiry to the agency.',
+      );
+      return;
+    }
+    _cachedPilgrimProfile = JsonMap.from(profile);
+
+    final pkgId = _resolvePackageId(item);
+    if (pkgId == null || pkgId <= 0) {
+      ScaffoldMessenger.of(parentContext).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFB45309),
+          content: Text(
+            'This is a sample preview card. Open a live published agency package to send an enquiry.',
+          ),
+        ),
       );
       return;
     }
 
     final pkgTitle =
-        (widget.packageItem['title'] ?? 'Umrah Package').toString();
-    final pkgPrice = (widget.packageItem['price'] ?? '₹48,999').toString();
+    (item['pkg_name'] ?? item['title'] ?? 'Umrah Package').toString();
+    final agencyName = (item['agency_name'] ??
+        (item['agency'] is Map ? item['agency']['agency_name'] : null) ??
+        'Verified Partner')
+        .toString();
+    final agentId = int.tryParse(
+        '${item['agent_id'] ?? item['agency_id'] ?? (item['agency'] is Map ? item['agency']['agent_id'] : 1)}') ??
+        1;
+    final maxSeats = int.tryParse(
+        '${item['available_seats'] ?? item['availableSeatsCount'] ?? 20}') ??
+        20;
 
+    final verifiedName = (profile['full_name'] ?? 'Pilgrim').toString().trim();
+    final rawProfileMobile = (profile['mobile'] ?? '').toString().trim();
+    final cleanDigits = rawProfileMobile.replaceAll(RegExp(r'[^0-9]'), '');
+    final verifiedMobile10 = cleanDigits.length >= 10
+        ? cleanDigits.substring(cleanDigits.length - 10)
+        : cleanDigits;
+    final defaultCity = (profile['city'] ??
+        item['dept_city'] ??
+        item['departure_city'] ??
+        item['departureCity'] ??
+        '')
+        .toString()
+        .trim();
+
+    final cityCtrl = TextEditingController(text: defaultCity);
+    final customNotesController = TextEditingController();
+
+    final initialSeats = int.tryParse('${_activeJourney?['seats'] ?? 2}') ?? 2;
+    int seatsInterested =
+    initialSeats > maxSeats && maxSeats > 0 ? 1 : initialSeats;
     String selectedTopic = "I'm interested";
+    String? inlineError;
 
-    final List<String> presetOptions = [
+    final List<String> presetOptions = <String>[
       "I'm interested",
-      'Package Price & Discounts (Base: $pkgPrice)',
+      'Package Price & Discounts (Base: $formattedPrice)',
       'Hotel Accommodation Upgrade (5-Star / Kaaba View)',
       'Flight Departure Dates & Customization',
       'Visa & Passport Assistance',
@@ -2447,22 +2005,20 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       'General Enquiry / Custom Questions',
     ];
 
-    final customNotesController = TextEditingController();
-
     showModalBottomSheet(
-      context: context,
+      context: parentContext,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
+      builder: (sheetCtx) {
         return StatefulBuilder(
-          builder: (context, setModalState) {
+          builder: (modalCtx, setModalState) {
             return Container(
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
               ),
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+                bottom: MediaQuery.of(modalCtx).viewInsets.bottom + 16,
                 top: 16,
                 left: 20,
                 right: 20,
@@ -2473,12 +2029,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Header Bar with Green Gradient Card
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         gradient: const LinearGradient(
-                          colors: [Color(0xFF064E3B), Color(0xFF047857)],
+                          colors: <Color>[Color(0xFF064E3B), Color(0xFF047857)],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         ),
@@ -2491,7 +2046,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                           Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.18),
+                              color: Colors.white.withValues(alpha: 0.18),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
@@ -2505,17 +2060,21 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Request Package Enquiry',
-                                  style: TextStyle(
-                                    fontSize: 16,
+                                Text(
+                                  isPreferenceUpdate
+                                      ? 'Update Preference (${_activeJourney?['ticket_code'] ?? ''})'
+                                      : 'Send Enquiry to $agencyName',
+                                  style: const TextStyle(
+                                    fontSize: 15,
                                     fontWeight: FontWeight.bold,
                                     color: Colors.white,
                                   ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '$pkgTitle • $pkgPrice',
+                                  '$pkgTitle • $formattedPrice',
                                   style: const TextStyle(
                                     fontSize: 11.5,
                                     color: Color(0xFFD4AF37),
@@ -2530,25 +2089,160 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                           IconButton(
                             icon: const Icon(Icons.close_rounded,
                                 color: Colors.white70, size: 20),
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: () => Navigator.pop(sheetCtx),
                           ),
                         ],
                       ),
                     ),
 
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 12),
 
-                    // Dropdown Menu for General Enquiries / Topics
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0FDF4),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFBBF7D0)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.verified_user_rounded,
+                              color: Color(0xFF15803D), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '$verifiedName • +91$verifiedMobile10',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF166534),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Your City',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF064E3B),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              TextField(
+                                controller: cityCtrl,
+                                style: const TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600),
+                                decoration: InputDecoration(
+                                  hintText: 'e.g. Bengaluru',
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: const Color(0xFFF8FAFC),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 11),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(
+                                        color: Color(0xFFCBD5E1)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Pilgrims / Seats',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF064E3B),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(12),
+                                border:
+                                Border.all(color: const Color(0xFFCBD5E1)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.remove_rounded,
+                                        size: 18, color: Color(0xFF064E3B)),
+                                    constraints: const BoxConstraints(
+                                        minWidth: 32, minHeight: 34),
+                                    padding: EdgeInsets.zero,
+                                    onPressed: seatsInterested > 1
+                                        ? () => setModalState(
+                                            () => seatsInterested--)
+                                        : null,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8),
+                                    child: Text(
+                                      '$seatsInterested',
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFF064E3B),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.add_rounded,
+                                        size: 18, color: Color(0xFF064E3B)),
+                                    constraints: const BoxConstraints(
+                                        minWidth: 32, minHeight: 34),
+                                    padding: EdgeInsets.zero,
+                                    onPressed: (maxSeats <= 0 ||
+                                        seatsInterested < maxSeats)
+                                        ? () => setModalState(
+                                            () => seatsInterested++)
+                                        : null,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 12),
+
                     const Text(
                       'General Enquiry / Interest Topic *',
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 12,
                         fontWeight: FontWeight.bold,
                         color: Color(0xFF064E3B),
                       ),
                     ),
-                    const SizedBox(height: 6),
-
+                    const SizedBox(height: 5),
                     DropdownButtonFormField<String>(
                       value: selectedTopic,
                       isExpanded: true,
@@ -2556,16 +2250,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                         filled: true,
                         fillColor: const Color(0xFFF8FAFC),
                         contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                            horizontal: 14, vertical: 11),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide:
-                              const BorderSide(color: Color(0xFFCBD5E1)),
+                          const BorderSide(color: Color(0xFFCBD5E1)),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide:
-                              const BorderSide(color: Color(0xFFCBD5E1)),
+                          const BorderSide(color: Color(0xFFCBD5E1)),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -2594,24 +2288,118 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                       },
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 10),
 
-                    // Dynamic Swipe Button with 5px padding around circle handle
-                    _SlideToConfirmBookingBar(
-                      labelText: 'Swipe to Submit Enquiry',
-                      onConfirmed: () {
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            backgroundColor: const Color(0xFF064E3B),
-                            duration: const Duration(seconds: 4),
-                            content: Text(
-                              '🎉 Enquiry ($selectedTopic) Submitted Successfully!',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 12),
-                            ),
+                    TextField(
+                      controller: customNotesController,
+                      maxLines: 2,
+                      style: const TextStyle(fontSize: 12.5),
+                      decoration: InputDecoration(
+                        hintText:
+                        'Optional note (e.g. room sharing preference, elderly support, dates)...',
+                        hintStyle: const TextStyle(fontSize: 11.5),
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                          const BorderSide(color: Color(0xFFCBD5E1)),
+                        ),
+                      ),
+                    ),
+
+                    if (inlineError != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                        ),
+                        child: Text(
+                          inlineError!,
+                          style: const TextStyle(
+                            color: Color(0xFFB91C1C),
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
                           ),
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 16),
+
+                    _SlideToConfirmBookingBar(
+                      labelText: isPreferenceUpdate
+                          ? 'Swipe to Update Enquiry'
+                          : 'Swipe to Submit Enquiry',
+                      onConfirmed: () async {
+                        final pCity = cityCtrl.text.trim();
+                        final extraNote = customNotesController.text.trim();
+                        final combinedMessage = extraNote.isNotEmpty
+                            ? '$selectedTopic — $extraNote'
+                            : selectedTopic;
+
+                        final ok = await ApiService.createEnquiry(
+                          packageId: pkgId,
+                          agencyId: agentId,
+                          pilgrimName: verifiedName,
+                          mobile: verifiedMobile10,
+                          email: profile['email']?.toString(),
+                          city: pCity,
+                          pilgrimsCount: seatsInterested,
+                          message: combinedMessage,
                         );
+
+                        if (!ok) {
+                          if (!(await ApiService.isLoggedIn(role: 'pilgrim'))) {
+                            if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+                            if (parentContext.mounted) {
+                              LoginPromptSheet.show(
+                                parentContext,
+                                title: 'Log In to Request Enquiry',
+                                message:
+                                'Please log in to your pilgrim account to submit this enquiry.',
+                              );
+                            }
+                            return false;
+                          }
+
+                          // If agent moved it to LEAD/BOOKING while modal was open, reload & lock cleanly
+                          await _loadFullDetail();
+                          setModalState(() {
+                            inlineError = ApiService.lastError.isNotEmpty
+                                ? ApiService.lastError
+                                : 'Could not send enquiry. Check server connection.';
+                          });
+                          return false;
+                        }
+
+                        await _loadFullDetail();
+                        if (sheetCtx.mounted) {
+                          Navigator.pop(sheetCtx);
+                        }
+                        if (parentContext.mounted) {
+                          ScaffoldMessenger.of(parentContext).showSnackBar(
+                            SnackBar(
+                              backgroundColor: const Color(0xFF064E3B),
+                              duration: const Duration(seconds: 4),
+                              content: Text(
+                                isPreferenceUpdate
+                                    ? 'Preferences updated on ${_activeJourney?['ticket_code'] ?? 'your enquiry'}!'
+                                    : 'Enquiry sent to $agencyName! Track live status in My Journeys.',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
+                            ),
+                          );
+                        }
+                        return true;
                       },
                     ),
 
@@ -2625,498 +2413,11 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       },
     );
   }
-
-
-  void _showBookingDialog(BuildContext context) {
-    if (widget.isGuest) {
-      LoginPromptSheet.show(
-        context,
-        title: 'Log In to Book Package',
-        message:
-            'Please log in or register your pilgrim account to proceed with package booking & seats reservation.',
-      );
-      return;
-    }
-
-    final pkgTitle =
-        (widget.packageItem['title'] ?? 'Umrah Package').toString();
-    final pkgPrice = (widget.packageItem['price'] ?? '₹48,999').toString();
-    final departureFrom =
-        (widget.packageItem['departureCity'] ?? 'Mumbai').toString();
-    final seatsAvailableStr =
-        (widget.packageItem['availableSeatsCount'] ?? '10').toString();
-    final maxSeats = int.tryParse(seatsAvailableStr) ?? 10;
-
-    DateTime? selectedDate;
-    final passengersController = TextEditingController();
-    String? seatsError;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return Container(
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-              ),
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-                top: 16,
-                left: 20,
-                right: 20,
-              ),
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Header Bar with Green & Gold Gradient
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF064E3B), Color(0xFF047857)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                            color: const Color(0xFFD4AF37), width: 1.2),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.18),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.card_travel_rounded,
-                              color: Color(0xFFD4AF37),
-                              size: 22,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Instant Package Booking',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '$pkgTitle • $pkgPrice per pilgrim',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: Color(0xFFD4AF37),
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded,
-                                color: Colors.white70, size: 20),
-                            onPressed: () => Navigator.pop(context),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 18),
-
-                    // Name Input
-                    const Text(
-                      'Full Name',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF173B2B),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextFormField(
-                      style: const TextStyle(
-                          fontSize: 13, color: Color(0xFF173B2B)),
-                      decoration: InputDecoration(
-                        hintText: 'Full Name as in Passport',
-                        prefixIcon: const Icon(Icons.person_outline_rounded,
-                            color: Color(0xFF064E3B), size: 20),
-                        filled: true,
-                        fillColor: const Color(0xFFF9FAFB),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: Color(0xFFE5E7EB)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: Color(0xFFE5E7EB)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: Color(0xFF064E3B)),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // Departure From (Read-only) Field - Clean, No Read Only Tag!
-                    const Text(
-                      'Departure From',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF173B2B),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextFormField(
-                      initialValue: departureFrom,
-                      readOnly: true,
-                      style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF064E3B)),
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.flight_takeoff_rounded,
-                            color: Color(0xFF064E3B), size: 20),
-                        filled: true,
-                        fillColor: const Color(0xFFF3F4F6),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: Color(0xFFE5E7EB)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: Color(0xFFE5E7EB)),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // Row with Date Selection (DatePicker) & Total Passengers (Numeric only <= maxSeats)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Date Selection Field with DatePicker
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Date Selection',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF173B2B),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              InkWell(
-                                onTap: () async {
-                                  final picked = await showDatePicker(
-                                    context: context,
-                                    initialDate: DateTime.now()
-                                        .add(const Duration(days: 7)),
-                                    firstDate: DateTime.now(),
-                                    lastDate: DateTime.now()
-                                        .add(const Duration(days: 365)),
-                                    builder: (context, child) {
-                                      return Theme(
-                                        data: Theme.of(context).copyWith(
-                                          colorScheme: const ColorScheme.light(
-                                            primary: Color(0xFF064E3B),
-                                            onPrimary: Colors.white,
-                                            onSurface: Color(0xFF173B2B),
-                                          ),
-                                        ),
-                                        child: child!,
-                                      );
-                                    },
-                                  );
-                                  if (picked != null) {
-                                    setModalState(() {
-                                      selectedDate = picked;
-                                    });
-                                  }
-                                },
-                                borderRadius: BorderRadius.circular(12),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 12),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF9FAFB),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                        color: const Color(0xFFE5E7EB)),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(
-                                          Icons.calendar_month_rounded,
-                                          color: Color(0xFF064E3B),
-                                          size: 18),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          selectedDate == null
-                                              ? 'Select Date'
-                                              : '${selectedDate!.day}/${selectedDate!.month}/${selectedDate!.year}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: selectedDate == null
-                                                ? FontWeight.normal
-                                                : FontWeight.bold,
-                                            color: selectedDate == null
-                                                ? const Color(0xFF9CA3AF)
-                                                : const Color(0xFF173B2B),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(width: 12),
-
-                        // Total Passengers Field (Numeric Only, Cannot Exceed Available Seats)
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Total Passengers ($seatsAvailableStr Seats)',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF173B2B),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 6),
-                              TextFormField(
-                                controller: passengersController,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                onChanged: (val) {
-                                  final num = int.tryParse(val) ?? 0;
-                                  if (num > maxSeats) {
-                                    setModalState(() {
-                                      seatsError = 'Max $maxSeats seats!';
-                                    });
-                                  } else {
-                                    setModalState(() {
-                                      seatsError = null;
-                                    });
-                                  }
-                                },
-                                style: const TextStyle(
-                                    fontSize: 13, color: Color(0xFF173B2B)),
-                                decoration: InputDecoration(
-                                  hintText: 'Max $seatsAvailableStr',
-                                  errorText: seatsError,
-                                  errorStyle: const TextStyle(
-                                      fontSize: 10, height: 1.1),
-                                  prefixIcon: const Icon(
-                                      Icons.event_seat_rounded,
-                                      color: Color(0xFF064E3B),
-                                      size: 18),
-                                  prefixIconConstraints: const BoxConstraints(
-                                      minWidth: 28, minHeight: 28),
-                                  filled: true,
-                                  fillColor: const Color(0xFFF9FAFB),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 12),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: const BorderSide(
-                                        color: Color(0xFFE5E7EB)),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: const BorderSide(
-                                        color: Color(0xFFE5E7EB)),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: const BorderSide(
-                                        color: Color(0xFF064E3B)),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    // Package Price Only Box
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF4F9F6),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFD1E7D5)),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'Package Price:',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: Color(0xFF64756A),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            '$pkgPrice / pilgrim',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF064E3B),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    // Agent Next Steps Confirmation Badge (with Al-Hidayah Travels)
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
-                      ),
-                      child: Row(
-                        children: const [
-                          Icon(Icons.info_outline_rounded,
-                              color: Color(0xFFD97706), size: 18),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Once booking confirmed, next steps and details will be shared by Al-Hidayah Travels shortly.',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: Color(0xFF92400E),
-                                fontWeight: FontWeight.w600,
-                                height: 1.25,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 18),
-
-                    // iPhone Call Receiving Way: Slide to Confirm Package Booking Button
-                    _SlideToConfirmBookingBar(
-                      onConfirmed: () {
-                        final pCount =
-                            int.tryParse(passengersController.text) ?? 1;
-                        if (pCount > maxSeats) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              backgroundColor: Colors.red[800],
-                              content: Text(
-                                'Passengers cannot exceed available seats ($maxSeats)!',
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-
-                        final pkgId = int.tryParse(
-                                widget.packageItem['id']?.toString() ?? '1') ??
-                            1;
-                        final travelDateStr = selectedDate != null
-                            ? '${selectedDate!.year}-${selectedDate!.month.toString().padLeft(2, '0')}-${selectedDate!.day.toString().padLeft(2, '0')}'
-                            : '2026-10-01';
-
-                        // Insert Booking Record in MySQL Database (create_booking.php)
-                        ApiService.createBooking(
-                          packageId: pkgId,
-                          pilgrimName: 'Mohammed Farooq',
-                          mobile: '+91 98765 43210',
-                          email: 'farooq@gmail.com',
-                          city: departureFrom,
-                          travelDate: travelDateStr,
-                          roomSharing: 'Quad Sharing (4 Pilgrims / Room)',
-                        );
-
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            backgroundColor: Color(0xFF064E3B),
-                            duration: Duration(seconds: 4),
-                            content: Text(
-                              '🎉 Booking Confirmed! Record saved in MySQL Database and sent to Al-Hidayah Travels.',
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-
-                    const SizedBox(height: 12),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
 }
 
-// iPhone Call Receiving Way: Slide to Confirm Booking Bar
 class _SlideToConfirmBookingBar extends StatefulWidget {
   final String labelText;
-  final VoidCallback onConfirmed;
+  final Future<bool> Function() onConfirmed;
 
   const _SlideToConfirmBookingBar({
     this.labelText = 'Slide to Confirm',
@@ -3128,28 +2429,28 @@ class _SlideToConfirmBookingBar extends StatefulWidget {
       __SlideToConfirmBookingBarState();
 }
 
-class __SlideToConfirmBookingBarState
-    extends State<_SlideToConfirmBookingBar> {
+class __SlideToConfirmBookingBarState extends State<_SlideToConfirmBookingBar> {
   double _dragPosition = 0.0;
+  bool _isSubmitting = false;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final sliderWidth = constraints.maxWidth * 0.92;
+        final sliderWidth = constraints.maxWidth * 0.94;
         const handleSize = 46.0;
-        const marginPadding = 5.0; // Clean breathing space around circular handle
+        const marginPadding = 5.0;
         final maxDrag = sliderWidth - handleSize - (marginPadding * 2);
         final progress =
-            maxDrag > 0 ? (_dragPosition / maxDrag).clamp(0.0, 1.0) : 0.0;
+        maxDrag > 0 ? (_dragPosition / maxDrag).clamp(0.0, 1.0) : 0.0;
 
         return Center(
           child: Container(
             width: sliderWidth,
-            height: 56, // Bigger button height
+            height: 56,
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [Color(0xFF064E3B), Color(0xFF047857)],
+                colors: <Color>[Color(0xFF064E3B), Color(0xFF047857)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -3157,7 +2458,7 @@ class __SlideToConfirmBookingBarState
               border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF064E3B).withOpacity(0.35),
+                  color: const Color(0xFF064E3B).withValues(alpha: 0.35),
                   blurRadius: 10,
                   offset: const Offset(0, 4),
                 ),
@@ -3166,7 +2467,6 @@ class __SlideToConfirmBookingBarState
             child: Stack(
               alignment: Alignment.centerLeft,
               children: [
-                // Animated Dynamic Progress Fill Track behind handle
                 if (_dragPosition > 0)
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 50),
@@ -3174,39 +2474,52 @@ class __SlideToConfirmBookingBarState
                     height: 56,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [
-                          const Color(0xFFD4AF37).withOpacity(0.35),
-                          const Color(0xFFFFF0A5).withOpacity(0.55),
+                        colors: <Color>[
+                          const Color(0xFFD4AF37).withValues(alpha: 0.35),
+                          const Color(0xFFFFF0A5).withValues(alpha: 0.55),
                         ],
                       ),
                       borderRadius: BorderRadius.circular(32),
                     ),
                   ),
-
-                // iPhone Glass Shimmer Text (Fades out smoothly as handle swipes)
                 Center(
                   child: Opacity(
-                    opacity: (1.0 - (progress * 1.4)).clamp(0.0, 1.0),
-                    child: _ShimmerSlideText(labelText: widget.labelText),
+                    opacity: _isSubmitting
+                        ? 0.9
+                        : (1.0 - (progress * 1.4)).clamp(0.0, 1.0),
+                    child: _ShimmerSlideText(
+                      labelText: _isSubmitting
+                          ? 'Submitting Enquiry...'
+                          : widget.labelText,
+                    ),
                   ),
                 ),
-
-                // Sliding Handle with 5px breathing space around circular handle
                 Positioned(
                   left: marginPadding + _dragPosition,
                   child: GestureDetector(
-                    onHorizontalDragUpdate: (details) {
+                    onHorizontalDragUpdate: _isSubmitting
+                        ? null
+                        : (details) {
                       setState(() {
                         _dragPosition = (_dragPosition + details.delta.dx)
                             .clamp(0.0, maxDrag);
                       });
                     },
-                    onHorizontalDragEnd: (details) {
+                    onHorizontalDragEnd: _isSubmitting
+                        ? null
+                        : (details) async {
                       if (_dragPosition >= maxDrag * 0.78) {
                         setState(() {
                           _dragPosition = maxDrag;
+                          _isSubmitting = true;
                         });
-                        widget.onConfirmed();
+                        final ok = await widget.onConfirmed();
+                        if (!ok && mounted) {
+                          setState(() {
+                            _isSubmitting = false;
+                            _dragPosition = 0.0;
+                          });
+                        }
                       } else {
                         setState(() {
                           _dragPosition = 0.0;
@@ -3220,7 +2533,10 @@ class __SlideToConfirmBookingBarState
                         height: handleSize,
                         decoration: BoxDecoration(
                           gradient: const LinearGradient(
-                            colors: [Color(0xFFFFF0A5), Color(0xFFEAA72A)],
+                            colors: <Color>[
+                              Color(0xFFFFF0A5),
+                              Color(0xFFEAA72A),
+                            ],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
@@ -3228,13 +2544,21 @@ class __SlideToConfirmBookingBarState
                           border: Border.all(color: Colors.white, width: 1.5),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withOpacity(0.25),
+                              color: Colors.black.withValues(alpha: 0.25),
                               blurRadius: 6,
                               offset: const Offset(0, 3),
                             ),
                           ],
                         ),
-                        child: Transform.rotate(
+                        child: _isSubmitting
+                            ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.3,
+                            color: Color(0xFF064E3B),
+                          ),
+                        )
+                            : Transform.rotate(
                           angle: progress * 0.4,
                           child: Icon(
                             progress >= 0.78
@@ -3257,7 +2581,6 @@ class __SlideToConfirmBookingBarState
   }
 }
 
-// iPhone Glass Effect Shimmering Left-to-Right Light Wave Text
 class _ShimmerSlideText extends StatefulWidget {
   final String labelText;
 
@@ -3297,14 +2620,14 @@ class _ShimmerSlideTextState extends State<_ShimmerSlideText>
           blendMode: BlendMode.srcIn,
           shaderCallback: (bounds) {
             return LinearGradient(
-              colors: const [
-                Color(0xFFB48310), // Base Gold
-                Color(0xFFFDE68A), // Light Gold
-                Colors.white,      // iPhone Glass Gloss Light Wave
-                Color(0xFFFDE68A), // Light Gold
-                Color(0xFFB48310), // Base Gold
+              colors: const <Color>[
+                Color(0xFFB48310),
+                Color(0xFFFDE68A),
+                Colors.white,
+                Color(0xFFFDE68A),
+                Color(0xFFB48310),
               ],
-              stops: const [0.0, 0.35, 0.5, 0.65, 1.0],
+              stops: const <double>[0.0, 0.35, 0.5, 0.65, 1.0],
               begin: Alignment(-2.0 + (progress * 4.0), 0.0),
               end: Alignment(-1.0 + (progress * 4.0), 0.0),
             ).createShader(bounds);
@@ -3333,59 +2656,6 @@ class _ShimmerSlideTextState extends State<_ShimmerSlideText>
           ),
         ],
       ),
-    );
-  }
-}
-
-// Compact Complimentary Badge Widget
-class _CompBadge extends StatelessWidget {
-  final String label;
-  const _CompBadge({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFFDE68A)),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          color: Color(0xFF064E3B),
-          fontSize: 10.5,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-    );
-  }
-}
-
-// Why Compare Bullet Point Row Widget
-class _WhyCompareRow extends StatelessWidget {
-  final String text;
-  const _WhyCompareRow(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        const Icon(Icons.check_circle_rounded,
-            color: Color(0xFF064E3B), size: 14),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontSize: 11,
-              color: Color(0xFF173B2B),
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

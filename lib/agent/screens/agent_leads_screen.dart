@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_buttons.dart';
-import '../../widgets/umrah_app_bar.dart';
+
+typedef JsonMap = Map<String, dynamic>;
+typedef ColorSchemeMap = Map<String, Color>;
 
 class AgentLeadsScreen extends StatefulWidget {
-  final Map<String, dynamic>? userData;
+  final JsonMap? userData;
 
   const AgentLeadsScreen({
     super.key,
@@ -22,107 +25,109 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
 
-  List<Map<String, dynamic>> _activePackages = [];
+  List<JsonMap> _activePackages = <JsonMap>[];
   String _selectedPackageTitle = 'All';
 
-  List<Map<String, dynamic>> _allLeads = [];
-  Map<int, String> _docStatusMap = {};
-  Map<int, String> _paymentStatusMap = {};
-  Map<int, String> _leadStatusMap = {};
-  Map<int, bool> _isUpdatingMap = {};
+  List<JsonMap> _allLeads = <JsonMap>[];
+  Map<int, String> _docStatusMap = <int, String>{};
+  Map<int, String> _paymentStatusMap = <int, String>{};
+  Map<int, String> _leadStatusMap = <int, String>{};
+  Map<int, bool> _isUpdatingDocMap = <int, bool>{};
+  Map<int, bool> _isUpdatingPayMap = <int, bool>{};
+  Map<int, bool> _isUpdatingLeadMap = <int, bool>{};
 
-  final List<String> _docOptions = const [
+  final List<String> _docOptions = const <String>[
     'Not Submitted',
     'Partial Submitted',
     'Full Submitted',
   ];
 
-  final List<String> _paymentOptions = const [
+  final List<String> _paymentOptions = const <String>[
     'Not Paid',
     'Partial Paid',
     'Full Paid',
   ];
 
-  final List<String> _leadStatusOptions = const [
+  final List<String> _leadStatusOptions = const <String>[
     'Select',
     'Passport Expired',
     'Personal Reason',
     'Confirmed Booking',
   ];
 
-  Map<String, Color> _getDocColorScheme(String status) {
+  ColorSchemeMap _getDocColorScheme(String status) {
     switch (status) {
       case 'Full Submitted':
-        return {
-          'bg': const Color(0xFFDCFCE7), // Soft Green Tint
+        return <String, Color>{
+          'bg': const Color(0xFFDCFCE7),
           'border': const Color(0xFF86EFAC),
           'text': const Color(0xFF15803D),
         };
       case 'Partial Submitted':
-        return {
-          'bg': const Color(0xFFFEF3C7), // Soft Yellow Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFEF3C7),
           'border': const Color(0xFFFDE68A),
           'text': const Color(0xFFB45309),
         };
       case 'Not Submitted':
       default:
-        return {
-          'bg': const Color(0xFFFEE2E2), // Soft Red Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFEE2E2),
           'border': const Color(0xFFFCA5A5),
           'text': const Color(0xFFB91C1C),
         };
     }
   }
 
-  Map<String, Color> _getPaymentColorScheme(String status) {
+  ColorSchemeMap _getPaymentColorScheme(String status) {
     switch (status) {
       case 'Full Paid':
-        return {
-          'bg': const Color(0xFFDCFCE7), // Soft Green Tint
+        return <String, Color>{
+          'bg': const Color(0xFFDCFCE7),
           'border': const Color(0xFF86EFAC),
           'text': const Color(0xFF15803D),
         };
       case 'Partial Paid':
-        return {
-          'bg': const Color(0xFFFFEDD5), // Soft Amber/Orange Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFFEDD5),
           'border': const Color(0xFFFDBA74),
           'text': const Color(0xFFC2410C),
         };
       case 'Not Paid':
       default:
-        return {
-          'bg': const Color(0xFFFEE2E2), // Soft Red Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFEE2E2),
           'border': const Color(0xFFFCA5A5),
           'text': const Color(0xFFB91C1C),
         };
     }
   }
 
-  Map<String, Color> _getLeadColorScheme(String status) {
+  ColorSchemeMap _getLeadColorScheme(String status) {
     switch (status) {
       case 'Confirmed Booking':
       case 'Booking Confirmed':
-        return {
-          'bg': const Color(0xFFDCFCE7), // Soft Green Tint
+        return <String, Color>{
+          'bg': const Color(0xFFDCFCE7),
           'border': const Color(0xFF86EFAC),
           'text': const Color(0xFF15803D),
         };
       case 'Personal Reason':
-        return {
-          'bg': const Color(0xFFFEF3C7), // Soft Yellow Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFEF3C7),
           'border': const Color(0xFFFDE68A),
           'text': const Color(0xFFB45309),
         };
       case 'Passport Expired':
-        return {
-          'bg': const Color(0xFFFEE2E2), // Soft Red Tint
+        return <String, Color>{
+          'bg': const Color(0xFFFEE2E2),
           'border': const Color(0xFFFCA5A5),
           'text': const Color(0xFFB91C1C),
         };
       case 'Select':
       default:
-        return {
-          'bg': const Color(0xFFF1F5F9), // Soft Gray Tint
+        return <String, Color>{
+          'bg': const Color(0xFFF1F5F9),
           'border': const Color(0xFFCBD5E1),
           'text': const Color(0xFF475569),
         };
@@ -141,159 +146,407 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     super.dispose();
   }
 
+  String _normalizeWhatsAppDigits(String? rawMobile) {
+    final digitsOnly =
+    (rawMobile ?? '').replaceAll(RegExp(r'[^0-9]'), '').trim();
+    if (digitsOnly.isEmpty) return '';
+    if (digitsOnly.length == 10) return '91$digitsOnly';
+    if (digitsOnly.length == 11 && digitsOnly.startsWith('0')) {
+      return '91${digitsOnly.substring(1)}';
+    }
+    return digitsOnly;
+  }
+
+  String _formatCompactMobileNoSpaces(String? rawMobile) {
+    final waDigits = _normalizeWhatsAppDigits(rawMobile);
+    return waDigits.isEmpty ? '—' : '+$waDigits';
+  }
+
+  String _dbDocToUi(String? raw) {
+    final v = (raw ?? '').trim().toLowerCase();
+    if (v == 'verified' || v == 'full_submitted' || v == 'full submitted') {
+      return 'Full Submitted';
+    }
+    if (v == 'partial_submitted' || v == 'partial submitted' || v == 'partial') {
+      return 'Partial Submitted';
+    }
+    return 'Not Submitted';
+  }
+
+  String _uiDocToDb(String ui) {
+    switch (ui) {
+      case 'Full Submitted':
+        return 'Verified';
+      case 'Partial Submitted':
+        return 'Partial_Submitted';
+      default:
+        return 'Pending';
+    }
+  }
+
+  String _dbPayToUi(String? raw) {
+    final v = (raw ?? '').trim().toLowerCase();
+    if (v == 'full_paid' || v == 'full paid' || v == 'paid') {
+      return 'Full Paid';
+    }
+    if (v == 'advance_paid' || v == 'partial_paid' || v == 'partial paid') {
+      return 'Partial Paid';
+    }
+    return 'Not Paid';
+  }
+
+  String _uiPayToDb(String ui) {
+    switch (ui) {
+      case 'Full Paid':
+        return 'Full_Paid';
+      case 'Partial Paid':
+        return 'Advance_Paid';
+      default:
+        return 'Pending';
+    }
+  }
+
+  String _dbLeadStatusToUi(String? rawStatus, String? rawRemarks) {
+    final st = (rawStatus ?? '').trim().toLowerCase();
+    final rem = (rawRemarks ?? '').trim().toLowerCase();
+    if (st == 'converted' || st == 'confirmed booking') {
+      return 'Confirmed Booking';
+    }
+    if (st == 'dropped') {
+      if (rem.contains('passport')) return 'Passport Expired';
+      return 'Personal Reason';
+    }
+    return 'Select';
+  }
+
+  JsonMap _normalizeLeadRow(JsonMap raw) {
+    final lid = int.tryParse('${raw['lead_id'] ?? raw['id'] ?? 0}') ?? 0;
+    final leadCode =
+    (raw['lead_code'] ?? (lid > 0 ? 'LED${10000 + lid}' : 'LED'))
+        .toString();
+    final pilgrimName = (raw['pilgrim_name'] ?? 'Pilgrim').toString().trim();
+
+    final rawMobile = (raw['mobile'] ?? '').toString();
+    final whatsappDigits = _normalizeWhatsAppDigits(rawMobile);
+    final mobileNoSpace = _formatCompactMobileNoSpaces(rawMobile);
+
+    final pkgName =
+    (raw['pkg_name'] ?? raw['raw_package_name'] ?? 'Umrah Package')
+        .toString()
+        .trim();
+    final duration = int.tryParse('${raw['trip_duration'] ?? 0}') ?? 0;
+    final packageTitle = duration > 0 ? '$pkgName – $duration Days' : pkgName;
+
+    final seats = int.tryParse('${raw['seats_count'] ?? 1}') ?? 1;
+    final roomSharing = (raw['room_sharing'] ?? 'Quad Sharing').toString();
+    final city = (raw['city'] ?? raw['dept_city'] ?? 'Unspecified').toString();
+
+    final uiDoc = _dbDocToUi(raw['document_status']?.toString());
+    final uiPay = _dbPayToUi(raw['payment_status']?.toString());
+    final uiLead = _dbLeadStatusToUi(
+      raw['lead_status']?.toString(),
+      raw['remarks']?.toString(),
+    );
+
+    return <String, dynamic>{
+      ...raw,
+      'lead_id': lid,
+      'id': lid,
+      'lead_code': leadCode,
+      'pilgrim_name': pilgrimName.isEmpty ? 'Pilgrim' : pilgrimName,
+      'whatsapp_digits': whatsappDigits,
+      'mobile': mobileNoSpace,
+      'raw_package_name': pkgName,
+      'package_title': packageTitle,
+      'seats_count': seats,
+      'room_sharing': roomSharing,
+      'city_display': city,
+      'ui_doc': uiDoc,
+      'ui_pay': uiPay,
+      'ui_lead': uiLead,
+      'is_converted':
+      (raw['lead_status'] ?? '').toString().toLowerCase() == 'converted',
+    };
+  }
+
   Future<void> _loadDataFromDb() async {
     setState(() => _isLoading = true);
-    final agencyId =
-        int.tryParse(widget.userData?['agency_id']?.toString() ?? '1') ?? 1;
 
     try {
-      // 1. Fetch Active Packages for Agency
-      final pkgs = await ApiService.fetchPackages(agencyId: agencyId);
-      final activePkgs = pkgs
-          .where((p) => p is Map<String, dynamic>)
-          .cast<Map<String, dynamic>>()
+      final rawPkgs = await ApiService.fetchAgentOwnPackages();
+      final rawLeads = await ApiService.fetchAgentLeads();
+
+      final List<JsonMap> activePkgs = rawPkgs
+          .map((p) => JsonMap.from(p))
+          .toList();
+      final List<JsonMap> normalizedLeads = rawLeads
+          .map((l) => _normalizeLeadRow(JsonMap.from(l)))
           .toList();
 
-      // 2. Fetch Leads / Bookings for Agency
-      final rawEnquiries = await ApiService.fetchEnquiries(agencyId: agencyId);
-      final enquiriesList = rawEnquiries
-          .where((e) => e is Map<String, dynamic>)
-          .cast<Map<String, dynamic>>()
-          .toList();
+      final Map<int, String> docMap = <int, String>{};
+      final Map<int, String> payMap = <int, String>{};
+      final Map<int, String> leadMap = <int, String>{};
 
-      // Mock/Format initial Lead Data if empty
-      final list = enquiriesList.isNotEmpty
-          ? enquiriesList
-          : [
-              {
-                'id': 101,
-                'pilgrim_name': 'Ahsan Ali',
-                'mobile': '+91 98765 43210',
-                'package_title': 'package name dfg – 12 Days',
-                'departure_city': 'Mumbai',
-                'doc_status': 'Not Submitted',
-                'payment_status': 'Not Paid',
-                'lead_status': 'Select',
-                'time_text': 'Today, 10:24 AM',
-              },
-              {
-                'id': 102,
-                'pilgrim_name': 'Syed Farhan',
-                'mobile': '+91 91234 56789',
-                'package_title': 'package name abc – 15 Days',
-                'departure_city': 'Bengaluru',
-                'doc_status': 'Partial Submitted',
-                'payment_status': 'Partial Paid',
-                'lead_status': 'Select',
-                'time_text': 'Yesterday, 04:15 PM',
-              },
-              {
-                'id': 103,
-                'pilgrim_name': 'Mohammed Rizwan',
-                'mobile': '+91 99887 76655',
-                'package_title': 'package name hjk – 10 Days',
-                'departure_city': 'Hyderabad',
-                'doc_status': 'Full Submitted',
-                'payment_status': 'Full Paid',
-                'lead_status': 'Confirmed Booking',
-                'time_text': '24 Oct 2026',
-              },
-            ];
-
-      // Populate initial statuses
-      for (var lead in list) {
-        final id = int.tryParse(lead['id']?.toString() ?? '0') ?? 0;
+      for (final lead in normalizedLeads) {
+        final id = lead['lead_id'] as int;
         if (id > 0) {
-          _docStatusMap[id] =
-              lead['doc_status']?.toString() ?? 'Not Submitted';
-          _paymentStatusMap[id] =
-              lead['payment_status']?.toString() ?? 'Not Paid';
-          _leadStatusMap[id] =
-              lead['lead_status']?.toString() ?? 'Select';
+          docMap[id] = lead['ui_doc'] as String;
+          payMap[id] = lead['ui_pay'] as String;
+          leadMap[id] = lead['ui_lead'] as String;
         }
       }
 
+      if (!mounted) return;
       setState(() {
         _activePackages = activePkgs;
-        _allLeads = list;
+        _allLeads = normalizedLeads;
+        _docStatusMap = docMap;
+        _paymentStatusMap = payMap;
+        _leadStatusMap = leadMap;
         _isLoading = false;
       });
     } catch (_) {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _handleDocSubmit(int leadId) async {
-    final status = _docStatusMap[leadId] ?? 'Not Submitted';
-    setState(() => _isUpdatingMap[leadId] = true);
-    await Future.delayed(const Duration(milliseconds: 300));
-    setState(() => _isUpdatingMap[leadId] = false);
+  Future<void> _launchPhoneCall(
+      String whatsappDigits, String pilgrimName) async {
+    final cleanDigits = _normalizeWhatsAppDigits(whatsappDigits);
+    if (cleanDigits.isEmpty) return;
 
-    if (mounted) {
+    final dialNumber = '+$cleanDigits';
+    final uri = Uri.parse('tel:$dialNumber');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Dialing $pilgrimName ($dialNumber)...')),
+      );
+    }
+  }
+
+  Future<void> _launchWhatsAppChat(
+      String whatsappDigits,
+      String pilgrimName,
+      String pkgTitle,
+      ) async {
+    final cleanNoSpaceNumber = _normalizeWhatsAppDigits(whatsappDigits);
+    if (cleanNoSpaceNumber.isEmpty) return;
+
+    final greeting = Uri.encodeComponent(
+      'Assalamu Alaikum $pilgrimName, following up on your Umrah documentation & booking for "$pkgTitle".',
+    );
+
+    final nativeWaUri = Uri.parse(
+      'whatsapp://send?phone=$cleanNoSpaceNumber&text=$greeting',
+    );
+    if (await canLaunchUrl(nativeWaUri)) {
+      await launchUrl(nativeWaUri, mode: LaunchMode.externalApplication);
+      return;
+    }
+
+    final webWaUri = Uri.parse(
+      'https://wa.me/$cleanNoSpaceNumber?text=$greeting',
+    );
+    await launchUrl(webWaUri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _handleDocSubmit(JsonMap lead) async {
+    final leadId = lead['lead_id'] as int;
+    final uiStatus = _docStatusMap[leadId] ?? 'Not Submitted';
+
+    setState(() => _isUpdatingDocMap[leadId] = true);
+    final ok = await ApiService.updateLeadBadges(
+      leadId: leadId,
+      documentStatus: _uiDocToDb(uiStatus),
+    );
+    if (!mounted) return;
+    setState(() => _isUpdatingDocMap[leadId] = false);
+
+    if (ok) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Document Status updated to $status for Lead #$leadId'),
-          backgroundColor: const Color(0xFF16A34A),
+          content: Text(
+              'Document status saved as "$uiStatus" for ${lead['lead_code']}'),
+          backgroundColor: const Color(0xFF064E3B),
           behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.lastError.isNotEmpty
+              ? ApiService.lastError
+              : 'Failed to update document status.'),
+          backgroundColor: const Color(0xFFDC2626),
         ),
       );
     }
   }
 
-  Future<void> _handlePaymentSubmit(int leadId) async {
-    final status = _paymentStatusMap[leadId] ?? 'Not Paid';
-    setState(() => _isUpdatingMap[leadId] = true);
-    await Future.delayed(const Duration(milliseconds: 300));
-    setState(() => _isUpdatingMap[leadId] = false);
+  Future<void> _handlePaymentSubmit(JsonMap lead) async {
+    final leadId = lead['lead_id'] as int;
+    final uiStatus = _paymentStatusMap[leadId] ?? 'Not Paid';
 
-    if (mounted) {
+    setState(() => _isUpdatingPayMap[leadId] = true);
+    final ok = await ApiService.updateLeadBadges(
+      leadId: leadId,
+      paymentStatus: _uiPayToDb(uiStatus),
+    );
+    if (!mounted) return;
+    setState(() => _isUpdatingPayMap[leadId] = false);
+
+    if (ok) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Payment Status updated to $status for Lead #$leadId'),
-          backgroundColor: const Color(0xFF16A34A),
+          content: Text(
+              'Payment status saved as "$uiStatus" for ${lead['lead_code']}'),
+          backgroundColor: const Color(0xFF064E3B),
           behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.lastError.isNotEmpty
+              ? ApiService.lastError
+              : 'Failed to update payment status.'),
+          backgroundColor: const Color(0xFFDC2626),
         ),
       );
     }
   }
 
-  Future<void> _handleLeadStatusSubmit(int leadId) async {
-    final status = _leadStatusMap[leadId] ?? 'Select';
-    setState(() => _isUpdatingMap[leadId] = true);
-    await Future.delayed(const Duration(milliseconds: 300));
-    setState(() => _isUpdatingMap[leadId] = false);
+  Future<void> _handleLeadStatusSubmit(JsonMap lead) async {
+    final leadId = lead['lead_id'] as int;
+    final selectedLeadStatus = _leadStatusMap[leadId] ?? 'Select';
+    final currentDoc = _docStatusMap[leadId] ?? 'Not Submitted';
+    final currentPay = _paymentStatusMap[leadId] ?? 'Not Paid';
 
-    if (mounted) {
+    if (selectedLeadStatus == 'Select') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFB45309),
+          content: Text('Please select a Lead Status first.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isUpdatingLeadMap[leadId] = true);
+
+    if (selectedLeadStatus == 'Confirmed Booking') {
+      if (currentDoc != 'Full Submitted' || currentPay != 'Full Paid') {
+        setState(() => _isUpdatingLeadMap[leadId] = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFFB45309),
+            content: Text(
+                'Both Full Submitted Documents & Full Paid Payment are required to confirm booking.'),
+          ),
+        );
+        return;
+      }
+
+      await ApiService.updateLeadBadges(
+        leadId: leadId,
+        documentStatus: 'Verified',
+        paymentStatus: 'Full_Paid',
+      );
+
+      final seats = int.tryParse('${lead['seats_count'] ?? 1}') ?? 1;
+      final res = await ApiService.confirmLeadToBooking(
+        leadId,
+        seatsBooked: seats,
+      );
+
+      if (!mounted) return;
+      setState(() => _isUpdatingLeadMap[leadId] = false);
+
+      if (res != null && res['success'] == true) {
+        final bkgCode = (res['booking_code'] ?? 'Booking').toString();
+        await _loadDataFromDb();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF064E3B),
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+                'Booking Confirmed ($bkgCode)! $seats seat(s) reserved & moved to Bookings.'),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFDC2626),
+            content: Text(ApiService.lastError.isNotEmpty
+                ? ApiService.lastError
+                : 'Could not confirm booking. Check available package seats.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    final ok = await ApiService.updateLeadBadges(
+      leadId: leadId,
+      documentStatus: _uiDocToDb(currentDoc),
+      paymentStatus: _uiPayToDb(currentPay),
+      leadStatus: 'Dropped',
+      remarks: 'Dropped: $selectedLeadStatus',
+    );
+
+    if (!mounted) return;
+    setState(() => _isUpdatingLeadMap[leadId] = false);
+
+    if (ok) {
+      await _loadDataFromDb();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Lead Status updated to $status for Lead #$leadId'),
-          backgroundColor: const Color(0xFF16A34A),
+          backgroundColor: const Color(0xFF064E3B),
           behavior: SnackBarBehavior.floating,
+          content:
+          Text('${lead['lead_code']} marked Closed ($selectedLeadStatus).'),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(ApiService.lastError.isNotEmpty
+              ? ApiService.lastError
+              : 'Failed to update lead status.'),
         ),
       );
     }
   }
 
-  List<Map<String, dynamic>> get _filteredLeads {
+  List<JsonMap> get _filteredLeads {
     var list = _allLeads;
 
-    // Package Filter
     if (_selectedPackageTitle != 'All') {
       list = list.where((lead) {
-        final pkgTitle = (lead['package_title'] ?? '').toString();
-        return pkgTitle.contains(_selectedPackageTitle) ||
-            _selectedPackageTitle.contains(pkgTitle);
+        final rawPkg =
+        (lead['raw_package_name'] ?? '').toString().toLowerCase();
+        return rawPkg == _selectedPackageTitle.toLowerCase() ||
+            rawPkg.contains(_selectedPackageTitle.toLowerCase());
       }).toList();
     }
 
-    // Search Filter
     final query = _searchController.text.trim().toLowerCase();
+    final queryDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
     if (query.isNotEmpty) {
       list = list.where((lead) {
         final name = (lead['pilgrim_name'] ?? '').toString().toLowerCase();
-        final phone = (lead['mobile'] ?? '').toString().toLowerCase();
-        final city = (lead['departure_city'] ?? '').toString().toLowerCase();
-        return name.contains(query) || phone.contains(query) || city.contains(query);
+        final digits = (lead['whatsapp_digits'] ?? '').toString();
+        final city = (lead['city_display'] ?? '').toString().toLowerCase();
+        final code = (lead['lead_code'] ?? '').toString().toLowerCase();
+        return name.contains(query) ||
+            city.contains(query) ||
+            code.contains(query) ||
+            (queryDigits.isNotEmpty && digits.contains(queryDigits));
       }).toList();
     }
 
@@ -302,13 +555,13 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
 
   Map<String, int> get _leadMetrics {
     final filtered = _filteredLeads;
-    int total = filtered.length;
+    final int total = filtered.length;
     int docsPending = 0;
     int paymentDue = 0;
     int fullPaid = 0;
 
-    for (var lead in filtered) {
-      final id = int.tryParse(lead['id']?.toString() ?? '0') ?? 0;
+    for (final lead in filtered) {
+      final id = lead['lead_id'] as int;
       final docStatus = _docStatusMap[id] ?? 'Not Submitted';
       final payStatus = _paymentStatusMap[id] ?? 'Not Paid';
 
@@ -317,7 +570,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
       if (payStatus == 'Full Paid') fullPaid++;
     }
 
-    return {
+    return <String, int>{
       'total': total,
       'docsPending': docsPending,
       'paymentDue': paymentDue,
@@ -330,111 +583,120 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     final metrics = _leadMetrics;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF7F2), // Warm Creamy Ivory
+      backgroundColor: const Color(0xFFFAF7F2),
       body: SafeArea(
         child: Column(
           children: [
-            // Top Header: Back Arrow + Leads (count) + Search & Notification Bell
-            _buildTopHeader(),
-
-            // Main Body Content
+            _buildTopHeader(metrics['docsPending'] ?? 0),
             Expanded(
               child: _isLoading
                   ? const Center(
-                      child: CircularProgressIndicator(color: AppColors.primary),
-                    )
-                  : SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Search Bar TextField
-                          if (_isSearching) ...[
-                            TextField(
-                              controller: _searchController,
-                              onChanged: (_) => setState(() {}),
-                              decoration: InputDecoration(
-                                hintText: 'Search leads by name, mobile, or city...',
-                                prefixIcon: const Icon(Icons.search, color: AppColors.primary),
-                                suffixIcon: IconButton(
-                                  icon: const Icon(Icons.clear, color: Colors.grey),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _isSearching = false);
-                                  },
-                                ),
-                                filled: true,
-                                fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                  borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                          ],
-
-                          // 2. Packages Filter Dropdown Row
-                          _buildPackageDropdownRow(),
-
-                          const SizedBox(height: 14),
-
-                          // 3. Summary Metric Cards
-                          _buildSummaryMetricCards(metrics),
-
-                          const SizedBox(height: 18),
-
-                          // 4. Lead Cards List
-                          if (_filteredLeads.isEmpty)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(24),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: const Color(0xFFE2E8F0)),
-                              ),
-                              child: Column(
-                                children: [
-                                  Icon(Icons.folder_off_outlined,
-                                      size: 42, color: Colors.grey.shade400),
-                                  const SizedBox(height: 10),
-                                  const Text(
-                                    'No Leads Found',
-                                    style: TextStyle(
-                                      color: Color(0xFF334155),
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  const Text(
-                                    'Try selecting a different package filter.',
-                                    style: TextStyle(
-                                      color: Color(0xFF64748B),
-                                      fontSize: 12.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          else
-                            ListView.separated(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: _filteredLeads.length,
-                              separatorBuilder: (_, __) => const SizedBox(height: 14),
-                              itemBuilder: (context, index) {
-                                return _buildLeadCard(_filteredLeads[index]);
+                child:
+                CircularProgressIndicator(color: AppColors.primary),
+              )
+                  : RefreshIndicator(
+                color: AppColors.primary,
+                onRefresh: _loadDataFromDb,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_isSearching) ...[
+                        TextField(
+                          controller: _searchController,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            hintText:
+                            'Search by LED ID, name, mobile, or city...',
+                            prefixIcon: const Icon(Icons.search,
+                                color: AppColors.primary),
+                            suffixIcon: IconButton(
+                              icon: const Icon(Icons.clear,
+                                  color: Colors.grey),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _isSearching = false);
                               },
                             ),
+                            filled: true,
+                            fillColor: Colors.white,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 10),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: const BorderSide(
+                                  color: Color(0xFFCBD5E1)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
 
-                          const SizedBox(height: 30),
-                        ],
-                      ),
-                    ),
+                      _buildPackageDropdownRow(),
+                      const SizedBox(height: 14),
+                      _buildSummaryMetricCards(metrics),
+                      const SizedBox(height: 18),
+
+                      if (_filteredLeads.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(26),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                                color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(Icons.folder_off_outlined,
+                                  size: 42, color: Colors.grey.shade400),
+                              const SizedBox(height: 10),
+                              Text(
+                                _allLeads.isEmpty
+                                    ? 'No Active Leads Yet'
+                                    : 'No Leads Match Selected Filter',
+                                style: const TextStyle(
+                                  color: Color(0xFF334155),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _allLeads.isEmpty
+                                    ? 'Convert an enquiry using "Move to Lead" and it appears here immediately.'
+                                    : 'Try selecting "All" in the package filter.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Color(0xFF64748B),
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _filteredLeads.length,
+                          separatorBuilder: (_, __) =>
+                          const SizedBox(height: 14),
+                          itemBuilder: (context, index) {
+                            return _buildLeadCard(_filteredLeads[index]);
+                          },
+                        ),
+
+                      const SizedBox(height: 30),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -442,8 +704,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     );
   }
 
-  // Top Header Widget: Back Arrow + Leads (count) + Search & Notification Bell
-  Widget _buildTopHeader() {
+  Widget _buildTopHeader(int pendingCount) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: const Color(0xFFFAF7F2),
@@ -473,8 +734,6 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
               ),
             ],
           ),
-
-          // Search Button & Notification Bell with Red Badge
           Row(
             children: [
               InkWell(
@@ -497,42 +756,47 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: const Icon(
-                      Icons.notifications_none_rounded,
-                      color: Color(0xFF064E3B),
-                      size: 20,
-                    ),
-                  ),
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFDC2626), // Red Badge
-                        shape: BoxShape.circle,
+              InkWell(
+                onTap: _loadDataFromDb,
+                borderRadius: BorderRadius.circular(12),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
-                      child: const Text(
-                        '2',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
+                      child: const Icon(
+                        Icons.notifications_none_rounded,
+                        color: Color(0xFF064E3B),
+                        size: 20,
+                      ),
+                    ),
+                    if (pendingCount > 0)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFDC2626),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            '$pendingCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -541,22 +805,18 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     );
   }
 
-  // 2. Packages Filter Dropdown Row
   Widget _buildPackageDropdownRow() {
-    final dbPackageTitles = _activePackages
-        .map((p) => (p['title'] ?? '').toString().trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
+    final Set<String> titleSet = <String>{};
+    for (final p in _activePackages) {
+      final t = (p['pkg_name'] ?? p['title'] ?? '').toString().trim();
+      if (t.isNotEmpty) titleSet.add(t);
+    }
+    for (final l in _allLeads) {
+      final t = (l['raw_package_name'] ?? '').toString().trim();
+      if (t.isNotEmpty) titleSet.add(t);
+    }
 
-    final packageTitlesList = <String>[
-      'All',
-      if (dbPackageTitles.isEmpty) ...[
-        'package name abc',
-        'package name dfg',
-        'package name hjk',
-      ],
-      ...dbPackageTitles,
-    ].toSet().toList();
+    final List<String> packageTitlesList = <String>['All', ...titleSet];
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -569,10 +829,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
             fontWeight: FontWeight.bold,
           ),
         ),
-
         const SizedBox(width: 10),
-
-        // Flexible Dropdown
         Flexible(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
@@ -627,7 +884,6 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     );
   }
 
-  // 3. Summary Metric Cards Row
   Widget _buildSummaryMetricCards(Map<String, int> metrics) {
     return Row(
       children: [
@@ -635,7 +891,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
           child: _buildMetricTile(
             'Total Leads',
             metrics['total'].toString(),
-            const Color(0xFFEDE9FE), // Soft Lavender
+            const Color(0xFFEDE9FE),
             const Color(0xFFC084FC),
             const Color(0xFF6D28D9),
           ),
@@ -645,7 +901,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
           child: _buildMetricTile(
             'Docs Pending',
             metrics['docsPending'].toString(),
-            const Color(0xFFFEF3C7), // Soft Yellow
+            const Color(0xFFFEF3C7),
             const Color(0xFFFDE68A),
             const Color(0xFFB45309),
           ),
@@ -655,7 +911,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
           child: _buildMetricTile(
             'Payment Due',
             metrics['paymentDue'].toString(),
-            const Color(0xFFE0F2FE), // Soft Sky Blue
+            const Color(0xFFE0F2FE),
             const Color(0xFF7DD3FC),
             const Color(0xFF0369A1),
           ),
@@ -665,7 +921,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
           child: _buildMetricTile(
             'Full Payment',
             metrics['fullPaid'].toString(),
-            const Color(0xFFDCFCE7), // Soft Green
+            const Color(0xFFDCFCE7),
             const Color(0xFF86EFAC),
             const Color(0xFF15803D),
           ),
@@ -675,12 +931,12 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   }
 
   Widget _buildMetricTile(
-    String title,
-    String value,
-    Color bgColor,
-    Color borderColor,
-    Color textColor,
-  ) {
+      String title,
+      String value,
+      Color bgColor,
+      Color borderColor,
+      Color textColor,
+      ) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
       decoration: BoxDecoration(
@@ -713,39 +969,42 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     );
   }
 
-  // 4. Lead Card Component (Sleek Compact Dropdowns & Matching Right Submit Buttons)
-  Widget _buildLeadCard(Map<String, dynamic> lead) {
-    final leadId = int.tryParse(lead['id']?.toString() ?? '0') ?? 0;
-    final pilgrimName = lead['pilgrim_name']?.toString() ?? 'Pilgrim User';
-    final mobile = lead['mobile']?.toString() ?? '+91 98765 43210';
-    final pkgTitle = lead['package_title']?.toString() ?? 'package name dfg – 12 Days';
-    final city = lead['departure_city']?.toString() ?? 'Mumbai';
+  Widget _buildLeadCard(JsonMap lead) {
+    final leadId = lead['lead_id'] as int;
+    final leadCode = lead['lead_code'].toString();
+    final pilgrimName = lead['pilgrim_name'].toString();
+    final whatsappDigits = lead['whatsapp_digits'].toString();
+    final mobileDisplay = lead['mobile'].toString();
+    final pkgTitle = lead['package_title'].toString();
+    final city = lead['city_display'].toString();
+    final seatsCount = lead['seats_count'] as int;
+    final roomSharing = lead['room_sharing'].toString();
+    final isConverted = lead['is_converted'] == true;
 
     final currentDocStatus = _docStatusMap[leadId] ?? 'Not Submitted';
     final currentPayStatus = _paymentStatusMap[leadId] ?? 'Not Paid';
     final currentLeadStatus = _leadStatusMap[leadId] ?? 'Select';
-    final isUpdating = _isUpdatingMap[leadId] == true;
+
+    final isUpdatingDoc = _isUpdatingDocMap[leadId] == true;
+    final isUpdatingPay = _isUpdatingPayMap[leadId] == true;
+    final isUpdatingLead = _isUpdatingLeadMap[leadId] == true;
 
     final docScheme = _getDocColorScheme(currentDocStatus);
     final payScheme = _getPaymentColorScheme(currentPayStatus);
     final leadScheme = _getLeadColorScheme(currentLeadStatus);
 
-    // Is Confirmed Booking allowed? (Requires Full Submitted Docs & Full Paid Payment)
-    final canConfirmBooking =
-        currentDocStatus == 'Full Submitted' && currentPayStatus == 'Full Paid';
+    final canConfirmBooking = isConverted ||
+        (currentDocStatus == 'Full Submitted' &&
+            currentPayStatus == 'Full Paid');
 
-    final availableLeadOptions = _leadStatusOptions.where((opt) {
-      if (opt == 'Confirmed Booking' || opt == 'Booking Confirmed') {
+    final List<String> availableLeadOptions = _leadStatusOptions.where((opt) {
+      if (opt == 'Confirmed Booking') {
         return canConfirmBooking;
       }
       return true;
     }).toList();
 
-    // Initials for avatar
-    final nameParts = pilgrimName.trim().split(' ');
-    final initials = nameParts.length >= 2
-        ? '${nameParts[0][0]}${nameParts[1][0]}'.toUpperCase()
-        : (pilgrimName.isNotEmpty ? pilgrimName.substring(0, 1).toUpperCase() : 'AA');
+    final initials = ApiService.computeSmartInitials(pilgrimName);
 
     return Container(
       width: double.infinity,
@@ -753,7 +1012,11 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        border: Border.all(
+          color:
+          isConverted ? const Color(0xFF86EFAC) : const Color(0xFFE2E8F0),
+          width: 1.2,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.04),
@@ -765,23 +1028,14 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Row 1: Initials Avatar + Name & Phone + Green Call Button
           Row(
             children: [
-              // Glossy Initials Circle Avatar
               Container(
                 width: 44,
                 height: 44,
                 decoration: const BoxDecoration(
-                  color: Color(0xFFEDE9FE), // Soft Lavender
+                  color: Color(0xFFEDE9FE),
                   shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black12,
-                      blurRadius: 4,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
                 ),
                 child: Center(
                   child: Text(
@@ -794,31 +1048,55 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                   ),
                 ),
               ),
-
               const SizedBox(width: 12),
-
-              // Pilgrim Name & Mobile Column
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      pilgrimName,
-                      style: const TextStyle(
-                        color: Color(0xFF0F172A),
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.1,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            pilgrimName,
+                            style: const TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isConverted
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFF3E8FF),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            leadCode,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: isConverted
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFF6D28D9),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        const Icon(Icons.chat_bubble_outline_rounded,
+                        const Icon(Icons.phone_iphone_rounded,
                             color: Color(0xFF16A34A), size: 14),
                         const SizedBox(width: 4),
                         Text(
-                          mobile,
+                          mobileDisplay,
                           style: const TextStyle(
                             color: Color(0xFF334155),
                             fontSize: 12.5,
@@ -830,58 +1108,32 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                   ],
                 ),
               ),
-
-              // Solid Green Phone Call Button
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Calling $pilgrimName ($mobile)...')),
-                  );
-                },
+                onTap: () => _launchPhoneCall(whatsappDigits, pilgrimName),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF16A34A), // Solid Green
+                    color: const Color(0xFF16A34A),
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF16A34A).withValues(alpha: 0.30),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                   child: const Center(
                     child: Icon(Icons.phone, color: Colors.white, size: 18),
                   ),
                 ),
               ),
-
               const SizedBox(width: 6),
-
-              // WhatsApp Chat Button
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Opening WhatsApp chat with $pilgrimName ($mobile)...')),
-                  );
-                },
+                onTap: () =>
+                    _launchWhatsAppChat(whatsappDigits, pilgrimName, pkgTitle),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF25D366), // WhatsApp Green
+                    color: const Color(0xFF25D366),
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF25D366).withValues(alpha: 0.30),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                   child: const Center(
                     child: HugeIcon(
@@ -897,7 +1149,6 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
 
           const SizedBox(height: 10),
 
-          // Line 2: Package : <package Name>
           RichText(
             text: TextSpan(
               children: [
@@ -912,7 +1163,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                 TextSpan(
                   text: pkgTitle,
                   style: const TextStyle(
-                    color: Color(0xFF15803D), // Islamic Green Accent
+                    color: Color(0xFF15803D),
                     fontSize: 12.5,
                     fontWeight: FontWeight.bold,
                   ),
@@ -923,7 +1174,32 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
 
           const SizedBox(height: 4),
 
-          // Line 3: City : <user city>
+          RichText(
+            text: TextSpan(
+              children: [
+                const TextSpan(
+                  text: 'Seats & Room : ',
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                TextSpan(
+                  text:
+                  '$seatsCount Seat${seatsCount > 1 ? 's' : ''} • $roomSharing',
+                  style: const TextStyle(
+                    color: Color(0xFF475569),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 4),
+
           RichText(
             text: TextSpan(
               children: [
@@ -938,7 +1214,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                 TextSpan(
                   text: city,
                   style: const TextStyle(
-                    color: Color(0xFF0369A1), // Soft Blue Accent
+                    color: Color(0xFF0369A1),
                     fontSize: 12.5,
                     fontWeight: FontWeight.bold,
                   ),
@@ -949,7 +1225,6 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
 
           const SizedBox(height: 12),
 
-          // Section 1: Passport/Document Status (Sleek Compact Row)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -969,13 +1244,12 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                     Expanded(
                       child: Container(
                         height: 38,
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
                           color: docScheme['bg'],
                           borderRadius: BorderRadius.circular(10),
-                          border:
-                              Border.all(color: docScheme['border']!, width: 1.2),
+                          border: Border.all(
+                              color: docScheme['border']!, width: 1.2),
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
@@ -1005,9 +1279,18 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                                 ),
                               );
                             }).toList(),
-                            onChanged: (val) {
+                            onChanged: isConverted
+                                ? null
+                                : (val) {
                               if (val != null) {
-                                setState(() => _docStatusMap[leadId] = val);
+                                setState(() {
+                                  _docStatusMap[leadId] = val;
+                                  if (val != 'Full Submitted' &&
+                                      _leadStatusMap[leadId] ==
+                                          'Confirmed Booking') {
+                                    _leadStatusMap[leadId] = 'Select';
+                                  }
+                                });
                               }
                             },
                           ),
@@ -1020,10 +1303,11 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                       height: 38,
                       child: AppButtons.primary(
                         text: 'Submit',
-                        isLoading: isUpdating,
+                        isLoading: isUpdatingDoc,
                         borderRadius: 10,
                         height: 38,
-                        onPressed: () => _handleDocSubmit(leadId),
+                        onPressed:
+                        isConverted ? () {} : () => _handleDocSubmit(lead),
                       ),
                     ),
                   ],
@@ -1034,7 +1318,6 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
 
           const SizedBox(height: 10),
 
-          // Section 2: Payment Status (Sleek Compact Row)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1054,13 +1337,12 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                     Expanded(
                       child: Container(
                         height: 38,
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
                           color: payScheme['bg'],
                           borderRadius: BorderRadius.circular(10),
-                          border:
-                              Border.all(color: payScheme['border']!, width: 1.2),
+                          border: Border.all(
+                              color: payScheme['border']!, width: 1.2),
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
@@ -1090,9 +1372,18 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                                 ),
                               );
                             }).toList(),
-                            onChanged: (val) {
+                            onChanged: isConverted
+                                ? null
+                                : (val) {
                               if (val != null) {
-                                setState(() => _paymentStatusMap[leadId] = val);
+                                setState(() {
+                                  _paymentStatusMap[leadId] = val;
+                                  if (val != 'Full Paid' &&
+                                      _leadStatusMap[leadId] ==
+                                          'Confirmed Booking') {
+                                    _leadStatusMap[leadId] = 'Select';
+                                  }
+                                });
                               }
                             },
                           ),
@@ -1105,10 +1396,12 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                       height: 38,
                       child: AppButtons.primary(
                         text: 'Submit',
-                        isLoading: isUpdating,
+                        isLoading: isUpdatingPay,
                         borderRadius: 10,
                         height: 38,
-                        onPressed: () => _handlePaymentSubmit(leadId),
+                        onPressed: isConverted
+                            ? () {}
+                            : () => _handlePaymentSubmit(lead),
                       ),
                     ),
                   ],
@@ -1119,7 +1412,6 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
 
           const SizedBox(height: 10),
 
-          // Section 3: Lead Status (Sleek Compact Row)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1153,17 +1445,17 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                     Expanded(
                       child: Container(
                         height: 38,
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
                           color: leadScheme['bg'],
                           borderRadius: BorderRadius.circular(10),
-                          border:
-                              Border.all(color: leadScheme['border']!, width: 1.2),
+                          border: Border.all(
+                              color: leadScheme['border']!, width: 1.2),
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
-                            value: availableLeadOptions.contains(currentLeadStatus)
+                            value: availableLeadOptions
+                                .contains(currentLeadStatus)
                                 ? currentLeadStatus
                                 : 'Select',
                             icon: Icon(Icons.keyboard_arrow_down_rounded,
@@ -1189,9 +1481,12 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                                 ),
                               );
                             }).toList(),
-                            onChanged: (val) {
+                            onChanged: isConverted
+                                ? null
+                                : (val) {
                               if (val != null) {
-                                setState(() => _leadStatusMap[leadId] = val);
+                                setState(
+                                        () => _leadStatusMap[leadId] = val);
                               }
                             },
                           ),
@@ -1200,14 +1495,16 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                     ),
                     const SizedBox(width: 8),
                     SizedBox(
-                      width: 80,
+                      width: 88,
                       height: 38,
                       child: AppButtons.primary(
-                        text: 'Submit',
-                        isLoading: isUpdating,
+                        text: isConverted ? 'Booked ✓' : 'Submit',
+                        isLoading: isUpdatingLead,
                         borderRadius: 10,
                         height: 38,
-                        onPressed: () => _handleLeadStatusSubmit(leadId),
+                        onPressed: isConverted
+                            ? () {}
+                            : () => _handleLeadStatusSubmit(lead),
                       ),
                     ),
                   ],

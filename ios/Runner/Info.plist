@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Umrahago</string>
+	<string>UmrahaGo</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -26,6 +26,50 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+
+	<!-- 1. GPS 4-Tier Smart Discovery Location Permissions -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>UmrahaGo uses your location to rank verified Umrah and Ziyarat travel agencies closest to you.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>UmrahaGo uses your location to show verified Umrah packages and agencies near your city.</string>
+
+	<!-- 2. Profile Avatar & Agent 3-Step KYC (Docs + 100MB Office Video) -->
+	<key>NSCameraUsageDescription</key>
+	<string>UmrahaGo needs camera access so you can capture your profile photo or record your agency office verification video.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>UmrahaGo needs photo library access to upload your profile picture, agency logo, KYC documents, or office video.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>UmrahaGo needs microphone access when recording an agency office verification video directly with the camera.</string>
+
+	<!-- 3. Biometric Lock (Face ID) for Travel Agent Dashboard -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock your UmrahaGo Partner Agency Dashboard securely using Face ID.</string>
+
+	<!-- 4. Local Wi-Fi / Flask HTTP Testing (Switch NSAllowsArbitraryLoads to false before App Store HTTPS submission) -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+
+	<!-- 5. External App Schemes: WhatsApp, Calls & Razorpay UPI Apps on iOS -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>whatsapp</string>
+		<string>tel</string>
+		<string>mailto</string>
+		<string>https</string>
+		<string>http</string>
+		<string>tez</string>
+		<string>phonepe</string>
+		<string>paytmmp</string>
+		<string>credpay</string>
+		<string>bhim</string>
+		<string>upi</string>
+	</array>
+
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
