@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/exact_package_card.dart';
-import '../../widgets/animated_touch_card.dart';
 import '../../widgets/package_ai_bot_sheet.dart';
 import '../../widgets/package_comparison_ai_sheet.dart';
 import '../../widgets/shimmer_loading.dart';

@@ -112,8 +112,8 @@ class AgentDashboardSliverHeaderDelegate extends SliverPersistentHeaderDelegate 
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const CrescentMosqueLogo(size: 32),
-                      const SizedBox(width: 6),
+                      const CrescentMosqueLogo(size: 42),
+                      const SizedBox(width: 8),
                       RichText(
                         text: const TextSpan(
                           children: [
@@ -121,7 +121,7 @@ class AgentDashboardSliverHeaderDelegate extends SliverPersistentHeaderDelegate 
                               text: 'UmrahaGO ',
                               style: TextStyle(
                                 color: Color(0xFF064E3B), // Deep Emerald
-                                fontSize: 19,
+                                fontSize: 22,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 0.2,
                               ),

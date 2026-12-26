@@ -12,11 +12,12 @@ class AppButtons {
     IconData? icon,
     bool isLoading = false,
     double height = 48.0,
+    double? width,
     double borderRadius = 28.0,
   }) {
     return SizedBox(
       height: height,
-      width: double.infinity,
+      width: width,
       child: ElevatedButton(
         onPressed: isLoading ? null : onPressed,
         style: ElevatedButton.styleFrom(
@@ -68,11 +69,12 @@ class AppButtons {
     required String text,
     IconData? icon = Icons.arrow_forward_rounded,
     double height = 48.0,
+    double? width,
     double borderRadius = 28.0,
   }) {
     return SizedBox(
       height: height,
-      width: double.infinity,
+      width: width,
       child: OutlinedButton(
         onPressed: onPressed,
         style: OutlinedButton.styleFrom(

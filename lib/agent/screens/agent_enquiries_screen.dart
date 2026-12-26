@@ -25,16 +25,23 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
 
-  List<JsonMap> _activePackages = <JsonMap>[];
+  List<JsonMap> _activePackages = [];
   String _selectedPackageTitle = 'All';
 
-  List<JsonMap> _allEnquiries = <JsonMap>[];
-  Map<int, String> _selectedReasonsMap = <int, String>{};
-  Map<int, String> _scheduledCallBackDisplayMap = <int, String>{};
-  Map<int, String> _scheduledCallBackSqlMap = <int, String>{};
-  Map<int, bool> _isUpdatingMap = <int, bool>{};
+  /// Option 2 Queue Filter:
+  /// 'actionable' (Default: New + Call_Back_Request + Customer_Busy)
+  /// 'new'        (Strictly New)
+  /// 'followup'   (Call_Back_Request + Customer_Busy)
+  /// 'closed'     (Safety-net archive: Not_Interested / Closed without Lead)
+  String _activeQueueTab = 'actionable';
 
-  final List<String> _presetReasons = const <String>[
+  List<JsonMap> _allEnquiries = [];
+  Map<int, String> _selectedReasonsMap = {};
+  Map<int, String> _scheduledCallBackDisplayMap = {};
+  final Map<int, String> _scheduledCallBackSqlMap = {};
+  final Map<int, bool> _isUpdatingMap = {};
+
+  final List<String> _presetReasons = const [
     'Select',
     'Call Back Request',
     'Customer is Busy',
@@ -45,32 +52,32 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
   ColorSchemeMap _getReasonColorScheme(String reason) {
     switch (reason) {
       case 'Call Back Request':
-        return <String, Color>{
+        return {
           'bg': const Color(0xFFF3E8FF),
           'border': const Color(0xFFC084FC),
           'text': const Color(0xFF6B21A8),
         };
       case 'Customer is Busy':
-        return <String, Color>{
+        return {
           'bg': const Color(0xFFFEF3C7),
           'border': const Color(0xFFFDE68A),
           'text': const Color(0xFFB45309),
         };
       case 'Not Interested':
-        return <String, Color>{
+        return {
           'bg': const Color(0xFFFEE2E2),
           'border': const Color(0xFFFCA5A5),
           'text': const Color(0xFFB91C1C),
         };
       case 'Move to Lead':
-        return <String, Color>{
+        return {
           'bg': const Color(0xFFDCFCE7),
           'border': const Color(0xFF86EFAC),
           'text': const Color(0xFF15803D),
         };
       case 'Select':
       default:
-        return <String, Color>{
+        return {
           'bg': const Color(0xFFF1F5F9),
           'border': const Color(0xFFCBD5E1),
           'text': const Color(0xFF475569),
@@ -81,13 +88,21 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
   @override
   void initState() {
     super.initState();
+    ApiService.agentCrmVersion.addListener(_onCrmChangedExternally);
     _loadDataFromDb();
   }
 
   @override
   void dispose() {
+    ApiService.agentCrmVersion.removeListener(_onCrmChangedExternally);
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onCrmChangedExternally() {
+    if (mounted && !_isLoading) {
+      _loadDataFromDb(silent: true);
+    }
   }
 
   String _normalizeWhatsAppDigits(String? rawMobile) {
@@ -139,6 +154,31 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     }
   }
 
+  /// Determines Option 2 sub-category: 'new' | 'followup' | 'closed' | 'converted_lead'
+  String _resolveQueueCategory(JsonMap raw) {
+    final dbStatus = (raw['status'] ?? raw['db_status'] ?? 'Active')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final dbSub = (raw['substate'] ?? raw['db_substate'] ?? 'New')
+        .toString()
+        .trim()
+        .toLowerCase();
+
+    if (dbSub == 'moved_to_lead' || raw['lead_id'] != null) {
+      return 'converted_lead';
+    }
+    if (dbStatus == 'closed' ||
+        dbSub == 'not_interested' ||
+        (raw['queue_bucket'] ?? '').toString().toLowerCase() == 'closed') {
+      return 'closed';
+    }
+    if (dbSub == 'call_back_request' || dbSub == 'customer_busy') {
+      return 'followup';
+    }
+    return 'new';
+  }
+
   String _formatDbTimestamp(String? rawIso) {
     if (rawIso == null || rawIso.trim().isEmpty || rawIso == 'null') {
       return 'Just now';
@@ -159,7 +199,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     if (diffDays == 0) return 'Today, $timePart';
     if (diffDays == 1) return 'Yesterday, $timePart';
 
-    const List<String> months = <String>[
+    const List<String> months = [
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
@@ -187,9 +227,9 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     final duration = int.tryParse('${raw['trip_duration'] ?? 0}') ?? 0;
     final packageTitle = duration > 0 ? '$pkgName – $duration Days' : pkgName;
 
-    final seats =
-        int.tryParse('${raw['seats_interested'] ?? raw['adults_count'] ?? 1}') ??
-            1;
+    final seats = int.tryParse(
+        '${raw['seats_interested'] ?? raw['adults_count'] ?? 1}') ??
+        1;
     final pkgPrice = double.tryParse('${raw['package_price'] ?? 0}') ?? 0;
     final notes = (raw['agent_notes'] ?? raw['message'] ?? '').toString().trim();
 
@@ -206,8 +246,9 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     final dbStatus = (raw['status'] ?? 'Active').toString();
     final dbSubstate = (raw['substate'] ?? 'New').toString();
     final uiReason = _dbSubstateToUiReason(dbStatus, dbSubstate);
+    final queueCat = _resolveQueueCategory(raw);
 
-    return <String, dynamic>{
+    return {
       ...raw,
       'enquiry_id': eid,
       'id': eid,
@@ -221,15 +262,19 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       'details_text': detailsSummary,
       'time_text': _formatDbTimestamp(raw['created_at']?.toString()),
       'city_display':
-      (raw['city'] ?? raw['dept_city'] ?? 'Unspecified').toString(),
+      (raw['city'] ?? raw['pkg_dept_city'] ?? raw['dept_city'] ?? 'Unspecified')
+          .toString(),
       'db_status': dbStatus,
       'db_substate': dbSubstate,
       'ui_reason': uiReason,
+      'queue_category': queueCat,
     };
   }
 
-  Future<void> _loadDataFromDb() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadDataFromDb({bool silent = false}) async {
+    if (!silent && mounted) {
+      setState(() => _isLoading = true);
+    }
 
     try {
       final rawPkgs = await ApiService.fetchAgentOwnPackages();
@@ -237,15 +282,20 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
 
       final List<JsonMap> activePkgs =
       rawPkgs.map((p) => JsonMap.from(p)).toList();
-      final List<JsonMap> normalizedList = <JsonMap>[];
+      final List<JsonMap> normalizedList = [];
+
       for (final e in rawEnquiries) {
         if (e is Map) {
-          normalizedList.add(_normalizeEnquiryRow(JsonMap.from(e)));
+          final norm = _normalizeEnquiryRow(JsonMap.from(e));
+          // Strictly exclude converted Leads — those live exclusively on the Leads screen!
+          if (norm['queue_category'] != 'converted_lead') {
+            normalizedList.add(norm);
+          }
         }
       }
 
-      final Map<int, String> reasons = <int, String>{};
-      final Map<int, String> callbackDisplay = <int, String>{};
+      final Map<int, String> reasons = {};
+      final Map<int, String> callbackDisplay = {};
 
       for (final e in normalizedList) {
         final id = e['enquiry_id'] as int;
@@ -269,7 +319,8 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     }
   }
 
-  List<JsonMap> get _filteredEnquiries {
+  /// Base list filtered by Package dropdown + Search bar (across both Actionable & Closed)
+  List<JsonMap> get _packageAndSearchScopedList {
     final query = _searchController.text.trim().toLowerCase();
     final queryDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
 
@@ -292,43 +343,62 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     }).toList();
   }
 
-  JsonMap get _calculatedMetrics {
-    final list = _filteredEnquiries;
-    final total = list.length;
+  /// Final visible cards filtered by the active Option 2 queue tab
+  List<JsonMap> get _visibleQueueEnquiries {
+    final base = _packageAndSearchScopedList;
+    return base.where((e) {
+      final cat = (e['queue_category'] ?? 'new').toString();
+      if (_activeQueueTab == 'closed') {
+        return cat == 'closed';
+      }
+      if (_activeQueueTab == 'new') {
+        return cat == 'new';
+      }
+      if (_activeQueueTab == 'followup') {
+        return cat == 'followup';
+      }
+      // Default 'actionable' -> shows ONLY items agent needs to work on (New + Follow-up)
+      return cat == 'new' || cat == 'followup';
+    }).toList();
+  }
 
+  JsonMap get _calculatedMetrics {
+    final list = _packageAndSearchScopedList;
     int countNew = 0;
     int countFollowUp = 0;
-    int countClose = 0;
+    int countClosed = 0;
 
     for (final e in list) {
-      final dbStatus = (e['db_status'] ?? 'Active').toString().toLowerCase();
-      final dbSub = (e['db_substate'] ?? 'New').toString().toLowerCase();
-
-      if (dbStatus == 'closed' ||
-          dbSub == 'not_interested' ||
-          dbSub == 'moved_to_lead') {
-        countClose++;
-      } else if (dbSub == 'call_back_request' || dbSub == 'customer_busy') {
+      final cat = (e['queue_category'] ?? 'new').toString();
+      if (cat == 'closed') {
+        countClosed++;
+      } else if (cat == 'followup') {
         countFollowUp++;
       } else {
         countNew++;
       }
     }
 
-    final newPct =
-    total > 0 ? (countNew / total * 100).toStringAsFixed(1) : '0.0';
-    final followPct =
-    total > 0 ? (countFollowUp / total * 100).toStringAsFixed(1) : '0.0';
-    final closePct =
-    total > 0 ? (countClose / total * 100).toStringAsFixed(1) : '0.0';
+    final actionableTotal = countNew + countFollowUp;
+    final allRemaining = actionableTotal + countClosed;
 
-    return <String, dynamic>{
-      'total': total,
+    final newPct = actionableTotal > 0
+        ? (countNew / actionableTotal * 100).toStringAsFixed(0)
+        : '0';
+    final followPct = actionableTotal > 0
+        ? (countFollowUp / actionableTotal * 100).toStringAsFixed(0)
+        : '0';
+    final closePct = allRemaining > 0
+        ? (countClosed / allRemaining * 100).toStringAsFixed(0)
+        : '0';
+
+    return {
+      'actionable': actionableTotal,
       'new': countNew,
       'newPct': newPct,
       'followUp': countFollowUp,
       'followPct': followPct,
-      'close': countClose,
+      'close': countClosed,
       'closePct': closePct,
     };
   }
@@ -422,7 +492,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     final period = pickedTime.period == DayPeriod.am ? 'AM' : 'PM';
     final minuteStr = pickedTime.minute.toString().padLeft(2, '0');
 
-    const List<String> months = <String>[
+    const List<String> months = [
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
@@ -440,6 +510,107 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     });
   }
 
+  /// Directly converts an enquiry to a Lead and immediately removes it from Enquiries
+  Future<void> _convertCardDirectlyToLead(JsonMap enquiry) async {
+    final enquiryId = enquiry['enquiry_id'] as int;
+    final seats = int.tryParse('${enquiry['seats_interested'] ?? 1}') ?? 1;
+
+    setState(() => _isUpdatingMap[enquiryId] = true);
+    final res = await ApiService.convertEnquiryToLead(
+      enquiryId,
+      seatsCount: seats,
+    );
+    if (!mounted) return;
+    setState(() => _isUpdatingMap[enquiryId] = false);
+
+    final ok = res != null && res['success'] == true;
+    if (ok) {
+      final leadCode = (res['lead_code'] ?? 'Lead').toString();
+      // Optimistic instant removal from Enquiries list!
+      setState(() {
+        _allEnquiries.removeWhere((e) => (e['enquiry_id'] as int) == enquiryId);
+        _selectedReasonsMap.remove(enquiryId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          behavior: SnackBarBehavior.floating,
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle_rounded,
+                  color: Color(0xFFD4AF37), size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Moved to $leadCode! Removed from Enquiries & added to Leads.',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await _loadDataFromDb(silent: true);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(
+            ApiService.lastError.isNotEmpty
+                ? ApiService.lastError
+                : 'Could not convert enquiry to Lead.',
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Restores a Closed / Not_Interested enquiry back to the 'To Work On' queue
+  Future<void> _handleReopenEnquiry(JsonMap enquiry) async {
+    final enquiryId = enquiry['enquiry_id'] as int;
+    final enquiryCode = enquiry['enquiry_code'].toString();
+
+    setState(() => _isUpdatingMap[enquiryId] = true);
+    final ok = await ApiService.reopenEnquiry(enquiryId);
+    if (!mounted) return;
+    setState(() => _isUpdatingMap[enquiryId] = false);
+
+    if (ok) {
+      // Optimistically flip card back into 'new' (To Work On)
+      setState(() {
+        for (final item in _allEnquiries) {
+          if (item['enquiry_id'] == enquiryId) {
+            item['db_status'] = 'Active';
+            item['db_substate'] = 'New';
+            item['ui_reason'] = 'Select';
+            item['queue_category'] = 'new';
+          }
+        }
+        _selectedReasonsMap[enquiryId] = 'Select';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF064E3B),
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            '$enquiryCode reopened and moved back to "To Work On"!',
+          ),
+        ),
+      );
+      await _loadDataFromDb(silent: true);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(
+            ApiService.lastError.isNotEmpty
+                ? ApiService.lastError
+                : 'Could not reopen enquiry.',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _handleReasonSubmit(JsonMap enquiry) async {
     final enquiryId = enquiry['enquiry_id'] as int;
     final selectedReason = _selectedReasonsMap[enquiryId] ?? 'Select';
@@ -454,52 +625,47 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       return;
     }
 
-    if ((enquiry['db_substate'] ?? '').toString().toLowerCase() ==
-        'moved_to_lead' &&
-        selectedReason == 'Move to Lead') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFF064E3B),
-          content: Text('This enquiry has already been converted to a Lead.'),
-        ),
-      );
+    if (selectedReason == 'Move to Lead') {
+      await _convertCardDirectlyToLead(enquiry);
       return;
     }
 
     setState(() => _isUpdatingMap[enquiryId] = true);
 
-    bool ok = false;
-    String toastMessage = 'Enquiry updated to "$selectedReason"';
-
-    if (selectedReason == 'Move to Lead') {
-      final seats = int.tryParse('${enquiry['seats_interested'] ?? 1}') ?? 1;
-      final res = await ApiService.convertEnquiryToLead(
-        enquiryId,
-        seatsCount: seats,
-      );
-      ok = res != null && res['success'] == true;
-      if (ok) {
-        final leadCode = (res['lead_code'] ?? 'Lead').toString();
-        toastMessage =
-        'Converted to $leadCode! View it in your Leads pipeline.';
-      }
-    } else {
-      final dbSubstate = _uiReasonToDbSubstate(selectedReason);
-      final sqlCallback = _scheduledCallBackSqlMap[enquiryId];
-      ok = await ApiService.updateEnquiryStatus(
-        enquiryId,
-        dbSubstate,
-        callScheduledOn:
-        selectedReason == 'Call Back Request' ? sqlCallback : null,
-      );
-    }
+    final dbSubstate = _uiReasonToDbSubstate(selectedReason);
+    final sqlCallback = _scheduledCallBackSqlMap[enquiryId];
+    final ok = await ApiService.updateEnquiryStatus(
+      enquiryId,
+      dbSubstate,
+      callScheduledOn:
+      selectedReason == 'Call Back Request' ? sqlCallback : null,
+    );
 
     if (!mounted) return;
     setState(() => _isUpdatingMap[enquiryId] = false);
 
     if (ok) {
-      await _loadDataFromDb();
-      if (!mounted) return;
+      // Optimistically update queue category so 'Not Interested' clears out of 'To Work On' immediately
+      setState(() {
+        for (final item in _allEnquiries) {
+          if (item['enquiry_id'] == enquiryId) {
+            if (selectedReason == 'Not Interested') {
+              item['db_status'] = 'Closed';
+              item['db_substate'] = 'Not_Interested';
+              item['queue_category'] = 'closed';
+            } else {
+              item['db_status'] = 'Active';
+              item['db_substate'] = dbSubstate;
+              item['queue_category'] = 'followup';
+            }
+          }
+        }
+      });
+
+      final toastMsg = selectedReason == 'Not Interested'
+          ? 'Moved out of active queue to "Closed". Tap Closed chip anytime to reopen.'
+          : 'Enquiry updated to "$selectedReason"';
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF064E3B),
@@ -509,11 +675,12 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               const Icon(Icons.check_circle_rounded,
                   color: Color(0xFFD4AF37), size: 20),
               const SizedBox(width: 8),
-              Expanded(child: Text(toastMessage)),
+              Expanded(child: Text(toastMsg)),
             ],
           ),
         ),
       );
+      await _loadDataFromDb(silent: true);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -531,13 +698,19 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
   @override
   Widget build(BuildContext context) {
     final metrics = _calculatedMetrics;
+    final visibleCards = _visibleQueueEnquiries;
+    final actionableCount = metrics['actionable'] as int;
+    final newCount = metrics['new'] as int;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAF7F2),
       body: SafeArea(
         child: Column(
           children: [
-            _buildTopHeader(metrics['new'] as int),
+            _buildTopHeader(
+              actionableCount: actionableCount,
+              newCount: newCount,
+            ),
             Expanded(
               child: _isLoading
                   ? const Center(
@@ -594,53 +767,17 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                         const SizedBox(height: 14),
                       ],
 
+                      // Tappable Metric Cards (Filter Queue on Tap)
                       _buildSummaryMetricCards(metrics),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 14),
 
-                      if (_filteredEnquiries.isEmpty)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(28),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                                color: const Color(0xFFE2E8F0)),
-                          ),
-                          child: Column(
-                            children: [
-                              const Icon(Icons.inbox_outlined,
-                                  color: Colors.grey, size: 42),
-                              const SizedBox(height: 10),
-                              Text(
-                                _allEnquiries.isEmpty
-                                    ? 'No Pilgrim Enquiries Yet'
-                                    : 'No enquiries match the selected filter',
-                                style: const TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _allEnquiries.isEmpty
-                                    ? 'When pilgrims enquire on your published packages, they appear here live.'
-                                    : 'Try switching the package dropdown back to "All".',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
+                      if (visibleCards.isEmpty)
+                        _buildQueueEmptyState(metrics)
                       else
                         for (int i = 0;
-                        i < _filteredEnquiries.length;
+                        i < visibleCards.length;
                         i++) ...[
-                          _buildEnquiryLeadCard(_filteredEnquiries[i]),
+                          _buildEnquiryLeadCard(visibleCards[i]),
                           const SizedBox(height: 12),
                         ],
 
@@ -656,36 +793,59 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     );
   }
 
-  Widget _buildTopHeader(int newCount) {
+  Widget _buildTopHeader({
+    required int actionableCount,
+    required int newCount,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: const Color(0xFFFAF7F2),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              InkWell(
-                onTap: () {
-                  if (Navigator.canPop(context)) {
-                    Navigator.pop(context);
-                  }
-                },
-                borderRadius: BorderRadius.circular(10),
-                child: const Icon(Icons.arrow_back_rounded,
-                    color: Color(0xFF064E3B), size: 22),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                'Enquiries (${_allEnquiries.length})',
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
+          Expanded(
+            child: Row(
+              children: [
+                InkWell(
+                  onTap: () {
+                    if (Navigator.canPop(context)) {
+                      Navigator.pop(context);
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: const Icon(Icons.arrow_back_rounded,
+                      color: Color(0xFF064E3B), size: 22),
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Enquiries ($actionableCount)',
+                        style: const TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Text(
+                        'Actionable work queue • Converted items move to Leads',
+                        style: TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Row(
             children: [
               InkWell(
@@ -709,7 +869,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               ),
               const SizedBox(width: 8),
               InkWell(
-                onTap: _loadDataFromDb,
+                onTap: () => _loadDataFromDb(),
                 borderRadius: BorderRadius.circular(12),
                 child: Stack(
                   clipBehavior: Clip.none,
@@ -722,7 +882,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
                         border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
                       child: const Icon(
-                        Icons.notifications_none_rounded,
+                        Icons.refresh_rounded,
                         color: Color(0xFF064E3B),
                         size: 20,
                       ),
@@ -757,8 +917,83 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     );
   }
 
+
+
+  Widget _buildQueueEmptyState(JsonMap metrics) {
+    final closedCount = metrics['close'] as int;
+    String heading;
+    String subtext;
+    IconData icon;
+
+    if (_activeQueueTab == 'closed') {
+      icon = Icons.check_circle_outline_rounded;
+      heading = 'No Closed / Not Interested Enquiries';
+      subtext =
+      'Enquiries marked "Not Interested" stay here as a safety net in case you need to reopen them.';
+    } else if (_activeQueueTab == 'followup') {
+      icon = Icons.event_available_rounded;
+      heading = 'No Pending Callbacks or Follow-ups';
+      subtext =
+      'Enquiries marked "Call Back Request" or "Customer is Busy" will appear here.';
+    } else if (_activeQueueTab == 'new') {
+      icon = Icons.inbox_outlined;
+      heading = 'All Caught Up on New Enquiries!';
+      subtext =
+      'Every incoming enquiry has already been contacted or moved to your Leads pipeline.';
+    } else {
+      icon = Icons.task_alt_rounded;
+      heading = 'Zero Pending Enquiries to Work On!';
+      subtext = closedCount > 0
+          ? 'Your work queue is clear! Converted enquiries are in Leads, and $closedCount Not Interested item(s) are tucked under the "Closed" chip.'
+          : 'When pilgrims enquire on your published packages, actionable items appear here live.';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(26),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: const Color(0xFF064E3B), size: 42),
+          const SizedBox(height: 10),
+          Text(
+            heading,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            subtext,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+          if (_selectedPackageTitle != 'All') ...[
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: () => setState(() => _selectedPackageTitle = 'All'),
+              icon: const Icon(Icons.layers_clear_outlined, size: 16),
+              label: const Text('Show All Packages'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildPackageDropdownRow() {
-    final Set<String> titleSet = <String>{};
+    final Set<String> titleSet = {};
     for (final p in _activePackages) {
       final t = (p['pkg_name'] ?? p['title'] ?? '').toString().trim();
       if (t.isNotEmpty) titleSet.add(t);
@@ -768,7 +1003,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       if (t.isNotEmpty) titleSet.add(t);
     }
 
-    final List<String> packageTitlesList = <String>['All', ...titleSet];
+    final List<String> packageTitlesList = ['All', ...titleSet];
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -885,13 +1120,15 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       children: [
         Expanded(
           child: _buildMetricPillCard(
-            title: 'Total',
-            value: metrics['total'].toString(),
-            footerText: 'Enquiries',
-            icon: Icons.groups_rounded,
+            title: 'To Work',
+            value: metrics['actionable'].toString(),
+            footerText: 'Open Queue',
+            icon: Icons.bolt_rounded,
             badgeBg: const Color(0xFFDCFCE7),
             borderColor: const Color(0xFF86EFAC),
             textColor: const Color(0xFF15803D),
+            isSelected: _activeQueueTab == 'actionable',
+            onTap: () => setState(() => _activeQueueTab = 'actionable'),
           ),
         ),
         const SizedBox(width: 6),
@@ -904,6 +1141,8 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
             badgeBg: const Color(0xFFE0F2FE),
             borderColor: const Color(0xFF93C5FD),
             textColor: const Color(0xFF0369A1),
+            isSelected: _activeQueueTab == 'new',
+            onTap: () => setState(() => _activeQueueTab = 'new'),
           ),
         ),
         const SizedBox(width: 6),
@@ -916,18 +1155,22 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
             badgeBg: const Color(0xFFFEF3C7),
             borderColor: const Color(0xFFFDE68A),
             textColor: const Color(0xFFB45309),
+            isSelected: _activeQueueTab == 'followup',
+            onTap: () => setState(() => _activeQueueTab = 'followup'),
           ),
         ),
         const SizedBox(width: 6),
         Expanded(
           child: _buildMetricPillCard(
-            title: 'Close',
+            title: 'Closed',
             value: metrics['close'].toString(),
-            footerText: '(${metrics['closePct']}%)',
-            icon: Icons.check_circle_outline_rounded,
+            footerText: 'Not Int.',
+            icon: Icons.inventory_2_outlined,
             badgeBg: const Color(0xFFFEE2E2),
             borderColor: const Color(0xFFFCA5A5),
             textColor: const Color(0xFFB91C1C),
+            isSelected: _activeQueueTab == 'closed',
+            onTap: () => setState(() => _activeQueueTab = 'closed'),
           ),
         ),
       ],
@@ -942,53 +1185,63 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     required Color badgeBg,
     required Color borderColor,
     required Color textColor,
+    required bool isSelected,
+    required VoidCallback onTap,
   }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-      decoration: BoxDecoration(
-        color: badgeBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: borderColor, width: 1.2),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: textColor, size: 18),
-          const SizedBox(height: 3),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              title,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        decoration: BoxDecoration(
+          color: badgeBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? textColor : borderColor,
+            width: isSelected ? 2.0 : 1.2,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: textColor, size: 18),
+            const SizedBox(height: 3),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              value,
               style: TextStyle(
                 color: textColor,
-                fontSize: 11.5,
-                fontWeight: FontWeight.bold,
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                height: 1.1,
               ),
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: TextStyle(
-              color: textColor,
-              fontSize: 18,
-              fontWeight: FontWeight.w900,
-              height: 1.1,
-            ),
-          ),
-          const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              footerText,
-              style: TextStyle(
-                color: textColor.withValues(alpha: 0.85),
-                fontSize: 9.5,
-                fontWeight: FontWeight.w600,
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                footerText,
+                style: TextStyle(
+                  color: textColor.withValues(alpha: 0.85),
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1003,9 +1256,7 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
     final pkgTitle = enquiry['package_title'].toString();
     final detailsText = enquiry['details_text'].toString();
     final city = enquiry['city_display'].toString();
-    final isAlreadyLead =
-        (enquiry['db_substate'] ?? '').toString().toLowerCase() ==
-            'moved_to_lead';
+    final isClosedCard = (enquiry['queue_category'] ?? '') == 'closed';
 
     final selectedReason = _selectedReasonsMap[enquiryId] ?? 'Select';
     final isUpdating = _isUpdatingMap[enquiryId] == true;
@@ -1022,7 +1273,12 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        border: Border.all(
+          color: isClosedCard
+              ? const Color(0xFFFECACA)
+              : const Color(0xFFE2E8F0),
+          width: 1.2,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.04),
@@ -1039,15 +1295,19 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
               Container(
                 width: 44,
                 height: 44,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFEDE9FE),
+                decoration: BoxDecoration(
+                  color: isClosedCard
+                      ? const Color(0xFFFEE2E2)
+                      : const Color(0xFFEDE9FE),
                   shape: BoxShape.circle,
                 ),
                 child: Center(
                   child: Text(
                     initials,
-                    style: const TextStyle(
-                      color: Color(0xFF6D28D9),
+                    style: TextStyle(
+                      color: isClosedCard
+                          ? const Color(0xFFB91C1C)
+                          : const Color(0xFF6D28D9),
                       fontSize: 16,
                       fontWeight: FontWeight.w900,
                     ),
@@ -1241,126 +1501,196 @@ class _AgentEnquiriesScreenState extends State<AgentEnquiriesScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Action :',
-                style: TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                ),
+
+          // SAFETY-NET CLOSED VIEW vs ACTIONABLE WORK QUEUE CONTROLS
+          if (isClosedCard) ...[
+            Container(
+              width: double.infinity,
+              padding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECACA)),
               ),
-              const SizedBox(height: 6),
-              Container(
-                width: double.infinity,
-                padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                decoration: BoxDecoration(
-                  color: bgColor,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: borderColor, width: 1.2),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _presetReasons.contains(selectedReason)
-                        ? selectedReason
-                        : 'Select',
-                    icon: Icon(Icons.keyboard_arrow_down_rounded,
-                        color: textColor, size: 20),
-                    isExpanded: true,
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
+              child: const Row(
+                children: [
+                  Icon(Icons.info_outline_rounded,
+                      color: Color(0xFFB91C1C), size: 16),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Marked Closed / Not Interested • Hidden from active queue',
+                      style: TextStyle(
+                        color: Color(0xFFB91C1C),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                    items: _presetReasons.map((reason) {
-                      final itemScheme = _getReasonColorScheme(reason);
-                      return DropdownMenuItem<String>(
-                        value: reason,
-                        child: Text(
-                          reason,
-                          style: TextStyle(
-                            color: itemScheme['text'] ?? Colors.black,
-                            fontWeight: FontWeight.bold,
-                          ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 42,
+                    child: OutlinedButton.icon(
+                      onPressed: isUpdating
+                          ? null
+                          : () => _handleReopenEnquiry(enquiry),
+                      icon: const Icon(Icons.restore_rounded, size: 17),
+                      label: const Text(
+                        'Reopen to Queue',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
                         ),
-                      );
-                    }).toList(),
-                    onChanged: isAlreadyLead
-                        ? null
-                        : (val) {
-                      if (val != null) {
-                        if (val == 'Call Back Request') {
-                          _openCallBackDateTimePicker(enquiryId);
-                        } else {
-                          setState(() {
-                            _selectedReasonsMap[enquiryId] = val;
-                          });
-                        }
-                      }
-                    },
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF064E3B),
+                        side: const BorderSide(
+                            color: Color(0xFF064E3B), width: 1.3),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              if (selectedReason == 'Call Back Request' &&
-                  _scheduledCallBackDisplayMap.containsKey(enquiryId)) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 42,
+                    child: AppButtons.primary(
+                      text: 'Move to Lead',
+                      isLoading: isUpdating,
+                      borderRadius: 13,
+                      height: 42,
+                      onPressed: () => _convertCardDirectlyToLead(enquiry),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Action :',
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 Container(
                   width: double.infinity,
                   padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF3E8FF),
-                    borderRadius: BorderRadius.circular(10),
-                    border:
-                    Border.all(color: const Color(0xFFC084FC), width: 1.2),
+                    color: bgColor,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: borderColor, width: 1.2),
                   ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.event_note_rounded,
-                          color: Color(0xFF6B21A8), size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Scheduled Call Back: ${_scheduledCallBackDisplayMap[enquiryId]}',
-                          style: const TextStyle(
-                            color: Color(0xFF6B21A8),
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _presetReasons.contains(selectedReason)
+                          ? selectedReason
+                          : 'Select',
+                      icon: Icon(Icons.keyboard_arrow_down_rounded,
+                          color: textColor, size: 20),
+                      isExpanded: true,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      items: _presetReasons.map((reason) {
+                        final itemScheme = _getReasonColorScheme(reason);
+                        return DropdownMenuItem<String>(
+                          value: reason,
+                          child: Text(
+                            reason,
+                            style: TextStyle(
+                              color: itemScheme['text'] ?? Colors.black,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          if (val == 'Call Back Request') {
+                            _openCallBackDateTimePicker(enquiryId);
+                          } else {
+                            setState(() {
+                              _selectedReasonsMap[enquiryId] = val;
+                            });
+                          }
+                        }
+                      },
+                    ),
+                  ),
+                ),
+                if (selectedReason == 'Call Back Request' &&
+                    _scheduledCallBackDisplayMap.containsKey(enquiryId)) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3E8FF),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: const Color(0xFFC084FC), width: 1.2),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.event_note_rounded,
+                            color: Color(0xFF6B21A8), size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Scheduled Call Back: ${_scheduledCallBackDisplayMap[enquiryId]}',
+                            style: const TextStyle(
+                              color: Color(0xFF6B21A8),
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
-                      ),
-                      InkWell(
-                        onTap: () => _openCallBackDateTimePicker(enquiryId),
-                        child: const Icon(Icons.edit_calendar_rounded,
-                            color: Color(0xFF6B21A8), size: 16),
-                      ),
-                    ],
+                        InkWell(
+                          onTap: () => _openCallBackDateTimePicker(enquiryId),
+                          child: const Icon(Icons.edit_calendar_rounded,
+                              color: Color(0xFF6B21A8), size: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 42,
+                  child: AppButtons.primary(
+                    text: selectedReason == 'Move to Lead'
+                        ? 'Convert to Lead'
+                        : 'Submit',
+                    isLoading: isUpdating,
+                    borderRadius: 14,
+                    height: 42,
+                    onPressed: () => _handleReasonSubmit(enquiry),
                   ),
                 ),
               ],
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 42,
-                child: AppButtons.primary(
-                  text: isAlreadyLead
-                      ? 'Converted to Lead ✓'
-                      : (selectedReason == 'Move to Lead'
-                      ? 'Convert to Lead'
-                      : 'Submit'),
-                  isLoading: isUpdating,
-                  borderRadius: 14,
-                  height: 42,
-                  onPressed: isAlreadyLead
-                      ? () {}
-                      : () => _handleReasonSubmit(enquiry),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );

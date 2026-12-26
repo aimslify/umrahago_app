@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/user_role.dart';
 import '../../screens/faq_screen.dart';
+import '../../screens/privacy_terms_screen.dart';
 import '../../screens/main_navigation_screen.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
@@ -17,6 +18,7 @@ class ProfileScreen extends StatefulWidget {
   final UserRole currentRole;
   final ValueChanged<UserRole>? onSwitchRole;
   final Map<String, dynamic>? userData;
+  final ValueChanged<Map<String, dynamic>?>? onAuthChanged;
 
   const ProfileScreen({
     super.key,
@@ -24,6 +26,7 @@ class ProfileScreen extends StatefulWidget {
     this.currentRole = UserRole.pilgrimUser,
     this.onSwitchRole,
     this.userData,
+    this.onAuthChanged,
   });
 
   @override
@@ -138,6 +141,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _localAccountOverride = {...userObj, 'is_guest': false};
       });
       _applyUserMap(userObj);
+      widget.onAuthChanged?.call(userObj);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF064E3B),
@@ -1012,7 +1016,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
               icon: Icons.policy_outlined,
               title: 'Privacy Policy & Terms',
               subtitle: 'Read terms & conditions',
-              onTap: () => _launchExternalUrl('https://www.umrahago.com/terms'),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        const PrivacyTermsScreen(isAgentMode: false),
+                  ),
+                );
+              },
             ),
           ],
         ),
@@ -1237,6 +1249,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _profileImageFile = null;
             _profilePicRelPath = null;
           });
+          widget.onAuthChanged?.call(<String, dynamic>{'is_guest': true});
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               backgroundColor: AppColors.primary,

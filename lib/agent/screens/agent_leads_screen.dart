@@ -28,13 +28,20 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   List<JsonMap> _activePackages = <JsonMap>[];
   String _selectedPackageTitle = 'All';
 
+  /// Active Lead Queue Filter Tab:
+  /// 'actionable'  (All Active Leads)
+  /// 'docsPending' (Docs Pending)
+  /// 'paymentDue'  (Payment Due)
+  /// 'fullPaid'    (Full Paid / Ready)
+  String _activeLeadTab = 'actionable';
+
   List<JsonMap> _allLeads = <JsonMap>[];
   Map<int, String> _docStatusMap = <int, String>{};
   Map<int, String> _paymentStatusMap = <int, String>{};
   Map<int, String> _leadStatusMap = <int, String>{};
-  Map<int, bool> _isUpdatingDocMap = <int, bool>{};
-  Map<int, bool> _isUpdatingPayMap = <int, bool>{};
-  Map<int, bool> _isUpdatingLeadMap = <int, bool>{};
+  final Map<int, bool> _isUpdatingDocMap = <int, bool>{};
+  final Map<int, bool> _isUpdatingPayMap = <int, bool>{};
+  final Map<int, bool> _isUpdatingLeadMap = <int, bool>{};
 
   final List<String> _docOptions = const <String>[
     'Not Submitted',
@@ -137,13 +144,21 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   @override
   void initState() {
     super.initState();
+    ApiService.agentCrmVersion.addListener(_onCrmChangedExternally);
     _loadDataFromDb();
   }
 
   @override
   void dispose() {
+    ApiService.agentCrmVersion.removeListener(_onCrmChangedExternally);
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onCrmChangedExternally() {
+    if (mounted && !_isLoading) {
+      _loadDataFromDb(silent: true);
+    }
   }
 
   String _normalizeWhatsAppDigits(String? rawMobile) {
@@ -160,6 +175,33 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   String _formatCompactMobileNoSpaces(String? rawMobile) {
     final waDigits = _normalizeWhatsAppDigits(rawMobile);
     return waDigits.isEmpty ? '—' : '+$waDigits';
+  }
+
+  String _formatDbTimestamp(String? rawIso) {
+    if (rawIso == null || rawIso.trim().isEmpty || rawIso == 'null') {
+      return 'Just now';
+    }
+    final parsed = DateTime.tryParse(rawIso.replaceFirst(' ', 'T'));
+    if (parsed == null) return rawIso;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final targetDay = DateTime(parsed.year, parsed.month, parsed.day);
+    final diffDays = today.difference(targetDay).inDays;
+
+    final hour12 = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
+    final amPm = parsed.hour >= 12 ? 'PM' : 'AM';
+    final minStr = parsed.minute.toString().padLeft(2, '0');
+    final timePart = '$hour12:$minStr $amPm';
+
+    if (diffDays == 0) return 'Today, $timePart';
+    if (diffDays == 1) return 'Yesterday, $timePart';
+
+    const List<String> months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    return '${parsed.day} ${months[parsed.month - 1]} ${parsed.year}, $timePart';
   }
 
   String _dbDocToUi(String? raw) {
@@ -260,6 +302,8 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
       'package_title': packageTitle,
       'seats_count': seats,
       'room_sharing': roomSharing,
+      'details_text': '$seats Seat${seats > 1 ? 's' : ''} • $roomSharing',
+      'time_text': _formatDbTimestamp(raw['created_at']?.toString()),
       'city_display': city,
       'ui_doc': uiDoc,
       'ui_pay': uiPay,
@@ -269,8 +313,10 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     };
   }
 
-  Future<void> _loadDataFromDb() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadDataFromDb({bool silent = false}) async {
+    if (!silent && mounted) {
+      setState(() => _isLoading = true);
+    }
 
     try {
       final rawPkgs = await ApiService.fetchAgentOwnPackages();
@@ -308,6 +354,92 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  List<JsonMap> get _packageAndSearchScopedLeads {
+    var list = _allLeads;
+
+    if (_selectedPackageTitle != 'All') {
+      list = list.where((lead) {
+        final rawPkg =
+        (lead['raw_package_name'] ?? '').toString().toLowerCase();
+        return rawPkg == _selectedPackageTitle.toLowerCase() ||
+            rawPkg.contains(_selectedPackageTitle.toLowerCase());
+      }).toList();
+    }
+
+    final query = _searchController.text.trim().toLowerCase();
+    final queryDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
+    if (query.isNotEmpty) {
+      list = list.where((lead) {
+        final name = (lead['pilgrim_name'] ?? '').toString().toLowerCase();
+        final digits = (lead['whatsapp_digits'] ?? '').toString();
+        final city = (lead['city_display'] ?? '').toString().toLowerCase();
+        final code = (lead['lead_code'] ?? '').toString().toLowerCase();
+        return name.contains(query) ||
+            city.contains(query) ||
+            code.contains(query) ||
+            (queryDigits.isNotEmpty && digits.contains(queryDigits));
+      }).toList();
+    }
+
+    return list;
+  }
+
+  List<JsonMap> get _visibleQueueLeads {
+    final base = _packageAndSearchScopedLeads;
+    return base.where((lead) {
+      final id = lead['lead_id'] as int;
+      final docStatus = _docStatusMap[id] ?? 'Not Submitted';
+      final payStatus = _paymentStatusMap[id] ?? 'Not Paid';
+
+      if (_activeLeadTab == 'docsPending') {
+        return docStatus != 'Full Submitted';
+      }
+      if (_activeLeadTab == 'paymentDue') {
+        return payStatus != 'Full Paid';
+      }
+      if (_activeLeadTab == 'fullPaid') {
+        return payStatus == 'Full Paid';
+      }
+      // Default 'actionable' -> shows all active leads
+      return true;
+    }).toList();
+  }
+
+  JsonMap get _calculatedMetrics {
+    final list = _packageAndSearchScopedLeads;
+    final int total = list.length;
+    int docsPending = 0;
+    int paymentDue = 0;
+    int fullPaid = 0;
+
+    for (final lead in list) {
+      final id = lead['lead_id'] as int;
+      final docStatus = _docStatusMap[id] ?? 'Not Submitted';
+      final payStatus = _paymentStatusMap[id] ?? 'Not Paid';
+
+      if (docStatus != 'Full Submitted') docsPending++;
+      if (payStatus != 'Full Paid') paymentDue++;
+      if (payStatus == 'Full Paid') fullPaid++;
+    }
+
+    final docsPct =
+    total > 0 ? (docsPending / total * 100).toStringAsFixed(0) : '0';
+    final payPct =
+    total > 0 ? (paymentDue / total * 100).toStringAsFixed(0) : '0';
+    final readyPct =
+    total > 0 ? (fullPaid / total * 100).toStringAsFixed(0) : '0';
+
+    return <String, dynamic>{
+      'actionable': total,
+      'docsPending': docsPending,
+      'docsPct': docsPct,
+      'paymentDue': paymentDue,
+      'payPct': payPct,
+      'fullPaid': fullPaid,
+      'readyPct': readyPct,
+    };
   }
 
   Future<void> _launchPhoneCall(
@@ -353,7 +485,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   }
 
   Future<void> _handleDocSubmit(JsonMap lead) async {
-    final leadId = lead['lead_id'] as int;
+    final leadId = int.tryParse('${lead['lead_id'] ?? 0}') ?? 0;
     final uiStatus = _docStatusMap[leadId] ?? 'Not Submitted';
 
     setState(() => _isUpdatingDocMap[leadId] = true);
@@ -373,6 +505,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
+      await _loadDataFromDb(silent: true);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -386,7 +519,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   }
 
   Future<void> _handlePaymentSubmit(JsonMap lead) async {
-    final leadId = lead['lead_id'] as int;
+    final leadId = int.tryParse('${lead['lead_id'] ?? 0}') ?? 0;
     final uiStatus = _paymentStatusMap[leadId] ?? 'Not Paid';
 
     setState(() => _isUpdatingPayMap[leadId] = true);
@@ -406,6 +539,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
+      await _loadDataFromDb(silent: true);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -419,7 +553,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
   }
 
   Future<void> _handleLeadStatusSubmit(JsonMap lead) async {
-    final leadId = lead['lead_id'] as int;
+    final leadId = int.tryParse('${lead['lead_id'] ?? 0}') ?? 0;
     final selectedLeadStatus = _leadStatusMap[leadId] ?? 'Select';
     final currentDoc = _docStatusMap[leadId] ?? 'Not Submitted';
     final currentPay = _paymentStatusMap[leadId] ?? 'Not Paid';
@@ -466,7 +600,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
 
       if (res != null && res['success'] == true) {
         final bkgCode = (res['booking_code'] ?? 'Booking').toString();
-        await _loadDataFromDb();
+        await _loadDataFromDb(silent: true);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -501,7 +635,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     setState(() => _isUpdatingLeadMap[leadId] = false);
 
     if (ok) {
-      await _loadDataFromDb();
+      await _loadDataFromDb(silent: true);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -523,71 +657,22 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     }
   }
 
-  List<JsonMap> get _filteredLeads {
-    var list = _allLeads;
-
-    if (_selectedPackageTitle != 'All') {
-      list = list.where((lead) {
-        final rawPkg =
-        (lead['raw_package_name'] ?? '').toString().toLowerCase();
-        return rawPkg == _selectedPackageTitle.toLowerCase() ||
-            rawPkg.contains(_selectedPackageTitle.toLowerCase());
-      }).toList();
-    }
-
-    final query = _searchController.text.trim().toLowerCase();
-    final queryDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
-    if (query.isNotEmpty) {
-      list = list.where((lead) {
-        final name = (lead['pilgrim_name'] ?? '').toString().toLowerCase();
-        final digits = (lead['whatsapp_digits'] ?? '').toString();
-        final city = (lead['city_display'] ?? '').toString().toLowerCase();
-        final code = (lead['lead_code'] ?? '').toString().toLowerCase();
-        return name.contains(query) ||
-            city.contains(query) ||
-            code.contains(query) ||
-            (queryDigits.isNotEmpty && digits.contains(queryDigits));
-      }).toList();
-    }
-
-    return list;
-  }
-
-  Map<String, int> get _leadMetrics {
-    final filtered = _filteredLeads;
-    final int total = filtered.length;
-    int docsPending = 0;
-    int paymentDue = 0;
-    int fullPaid = 0;
-
-    for (final lead in filtered) {
-      final id = lead['lead_id'] as int;
-      final docStatus = _docStatusMap[id] ?? 'Not Submitted';
-      final payStatus = _paymentStatusMap[id] ?? 'Not Paid';
-
-      if (docStatus != 'Full Submitted') docsPending++;
-      if (payStatus != 'Full Paid') paymentDue++;
-      if (payStatus == 'Full Paid') fullPaid++;
-    }
-
-    return <String, int>{
-      'total': total,
-      'docsPending': docsPending,
-      'paymentDue': paymentDue,
-      'fullPaid': fullPaid,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
-    final metrics = _leadMetrics;
+    final metrics = _calculatedMetrics;
+    final visibleCards = _visibleQueueLeads;
+    final actionableCount = metrics['actionable'] as int;
+    final docsPendingCount = metrics['docsPending'] as int;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAF7F2),
       body: SafeArea(
         child: Column(
           children: [
-            _buildTopHeader(metrics['docsPending'] ?? 0),
+            _buildTopHeader(
+              actionableCount: actionableCount,
+              docsPendingCount: docsPendingCount,
+            ),
             Expanded(
               child: _isLoading
                   ? const Center(
@@ -611,7 +696,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                           onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
                             hintText:
-                            'Search by LED ID, name, mobile, or city...',
+                            'Search by LED ID, pilgrim name or mobile...',
                             prefixIcon: const Icon(Icons.search,
                                 color: AppColors.primary),
                             suffixIcon: IconButton(
@@ -637,62 +722,28 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                       ],
 
                       _buildPackageDropdownRow(),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 12),
+
+                      if (_selectedPackageTitle != 'All') ...[
+                        _buildSelectedPackageBanner(),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // Tappable Metric Cards (Filter Queue on Tap)
                       _buildSummaryMetricCards(metrics),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 14),
 
-                      if (_filteredLeads.isEmpty)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(26),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                                color: const Color(0xFFE2E8F0)),
-                          ),
-                          child: Column(
-                            children: [
-                              Icon(Icons.folder_off_outlined,
-                                  size: 42, color: Colors.grey.shade400),
-                              const SizedBox(height: 10),
-                              Text(
-                                _allLeads.isEmpty
-                                    ? 'No Active Leads Yet'
-                                    : 'No Leads Match Selected Filter',
-                                style: const TextStyle(
-                                  color: Color(0xFF334155),
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _allLeads.isEmpty
-                                    ? 'Convert an enquiry using "Move to Lead" and it appears here immediately.'
-                                    : 'Try selecting "All" in the package filter.',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Color(0xFF64748B),
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
+                      if (visibleCards.isEmpty)
+                        _buildQueueEmptyState(metrics)
                       else
-                        ListView.separated(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: _filteredLeads.length,
-                          separatorBuilder: (_, __) =>
-                          const SizedBox(height: 14),
-                          itemBuilder: (context, index) {
-                            return _buildLeadCard(_filteredLeads[index]);
-                          },
-                        ),
+                        for (int i = 0;
+                        i < visibleCards.length;
+                        i++) ...[
+                          _buildLeadCard(visibleCards[i]),
+                          const SizedBox(height: 12),
+                        ],
 
-                      const SizedBox(height: 30),
+                      const SizedBox(height: 40),
                     ],
                   ),
                 ),
@@ -704,36 +755,59 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     );
   }
 
-  Widget _buildTopHeader(int pendingCount) {
+  Widget _buildTopHeader({
+    required int actionableCount,
+    required int docsPendingCount,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: const Color(0xFFFAF7F2),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              InkWell(
-                onTap: () {
-                  if (Navigator.canPop(context)) {
-                    Navigator.pop(context);
-                  }
-                },
-                borderRadius: BorderRadius.circular(10),
-                child: const Icon(Icons.arrow_back_rounded,
-                    color: Color(0xFF064E3B), size: 22),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                'Leads (${_allLeads.length})',
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
+          Expanded(
+            child: Row(
+              children: [
+                InkWell(
+                  onTap: () {
+                    if (Navigator.canPop(context)) {
+                      Navigator.pop(context);
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: const Icon(Icons.arrow_back_rounded,
+                      color: Color(0xFF064E3B), size: 22),
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Leads ($actionableCount)',
+                        style: const TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Text(
+                        'Qualified leads pipeline • Track documents & payments',
+                        style: TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Row(
             children: [
               InkWell(
@@ -757,7 +831,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
               ),
               const SizedBox(width: 8),
               InkWell(
-                onTap: _loadDataFromDb,
+                onTap: () => _loadDataFromDb(),
                 borderRadius: BorderRadius.circular(12),
                 child: Stack(
                   clipBehavior: Clip.none,
@@ -770,12 +844,12 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                         border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
                       child: const Icon(
-                        Icons.notifications_none_rounded,
+                        Icons.refresh_rounded,
                         color: Color(0xFF064E3B),
                         size: 20,
                       ),
                     ),
-                    if (pendingCount > 0)
+                    if (docsPendingCount > 0)
                       Positioned(
                         right: -2,
                         top: -2,
@@ -786,7 +860,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                             shape: BoxShape.circle,
                           ),
                           child: Text(
-                            '$pendingCount',
+                            '$docsPendingCount',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 10,
@@ -800,6 +874,75 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQueueEmptyState(JsonMap metrics) {
+    String heading;
+    String subtext;
+    IconData icon;
+
+    if (_activeLeadTab == 'docsPending') {
+      icon = Icons.assignment_outlined;
+      heading = 'No Docs Pending';
+      subtext = 'All active leads have submitted their required travel documents.';
+    } else if (_activeLeadTab == 'paymentDue') {
+      icon = Icons.payment_rounded;
+      heading = 'No Payment Due';
+      subtext = 'All active leads have completed their payment milestones.';
+    } else if (_activeLeadTab == 'fullPaid') {
+      icon = Icons.verified_user_rounded;
+      heading = 'No Ready Bookings';
+      subtext = 'Leads with Full Payment will appear here ready to confirm.';
+    } else {
+      icon = Icons.folder_off_outlined;
+      heading = 'Zero Active Leads in Pipeline';
+      subtext = _allLeads.isEmpty
+          ? 'Convert an enquiry using "Move to Lead" and it will appear here live.'
+          : 'No leads match your current package selection or search criteria.';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(26),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: const Color(0xFF064E3B), size: 42),
+          const SizedBox(height: 10),
+          Text(
+            heading,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            subtext,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+          if (_selectedPackageTitle != 'All') ...[
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: () => setState(() => _selectedPackageTitle = 'All'),
+              icon: const Icon(Icons.layers_clear_outlined, size: 16),
+              label: const Text('Show All Packages'),
+            ),
+          ],
         ],
       ),
     );
@@ -835,7 +978,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0xFF16A34A), width: 1.2),
             ),
             child: DropdownButtonHideUnderline(
@@ -844,12 +987,12 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                     ? _selectedPackageTitle
                     : 'All',
                 icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                    color: Color(0xFF0F172A), size: 18),
+                    color: Color(0xFF0F172A), size: 20),
                 isDense: true,
                 isExpanded: true,
                 style: const TextStyle(
                   color: Color(0xFF0F172A),
-                  fontSize: 12.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.bold,
                 ),
                 items: packageTitlesList.map((pkgTitle) {
@@ -859,7 +1002,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(Icons.layers_outlined,
-                            color: Color(0xFF0F172A), size: 14),
+                            color: Color(0xFF0F172A), size: 15),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
@@ -884,87 +1027,177 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     );
   }
 
-  Widget _buildSummaryMetricCards(Map<String, int> metrics) {
+  Widget _buildSelectedPackageBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF064E3B),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF064E3B).withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.inventory_2_outlined, color: Colors.white, size: 20),
+          const SizedBox(width: 8),
+          const Text(
+            'Package: ',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Expanded(
+            child: Text(
+              _selectedPackageTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryMetricCards(JsonMap metrics) {
     return Row(
       children: [
         Expanded(
-          child: _buildMetricTile(
-            'Total Leads',
-            metrics['total'].toString(),
-            const Color(0xFFEDE9FE),
-            const Color(0xFFC084FC),
-            const Color(0xFF6D28D9),
+          child: _buildMetricPillCard(
+            title: 'Active',
+            value: metrics['actionable'].toString(),
+            footerText: 'Total Pipeline',
+            icon: Icons.bolt_rounded,
+            badgeBg: const Color(0xFFEDE9FE),
+            borderColor: const Color(0xFFC084FC),
+            textColor: const Color(0xFF6D28D9),
+            isSelected: _activeLeadTab == 'actionable',
+            onTap: () => setState(() => _activeLeadTab = 'actionable'),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         Expanded(
-          child: _buildMetricTile(
-            'Docs Pending',
-            metrics['docsPending'].toString(),
-            const Color(0xFFFEF3C7),
-            const Color(0xFFFDE68A),
-            const Color(0xFFB45309),
+          child: _buildMetricPillCard(
+            title: 'Docs Pend.',
+            value: metrics['docsPending'].toString(),
+            footerText: '(${metrics['docsPct']}%)',
+            icon: Icons.assignment_outlined,
+            badgeBg: const Color(0xFFFEF3C7),
+            borderColor: const Color(0xFFFDE68A),
+            textColor: const Color(0xFFB45309),
+            isSelected: _activeLeadTab == 'docsPending',
+            onTap: () => setState(() => _activeLeadTab = 'docsPending'),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         Expanded(
-          child: _buildMetricTile(
-            'Payment Due',
-            metrics['paymentDue'].toString(),
-            const Color(0xFFE0F2FE),
-            const Color(0xFF7DD3FC),
-            const Color(0xFF0369A1),
+          child: _buildMetricPillCard(
+            title: 'Pay Due',
+            value: metrics['paymentDue'].toString(),
+            footerText: '(${metrics['payPct']}%)',
+            icon: Icons.payments_outlined,
+            badgeBg: const Color(0xFFE0F2FE),
+            borderColor: const Color(0xFF93C5FD),
+            textColor: const Color(0xFF0369A1),
+            isSelected: _activeLeadTab == 'paymentDue',
+            onTap: () => setState(() => _activeLeadTab = 'paymentDue'),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         Expanded(
-          child: _buildMetricTile(
-            'Full Payment',
-            metrics['fullPaid'].toString(),
-            const Color(0xFFDCFCE7),
-            const Color(0xFF86EFAC),
-            const Color(0xFF15803D),
+          child: _buildMetricPillCard(
+            title: 'Full Paid',
+            value: metrics['fullPaid'].toString(),
+            footerText: '(${metrics['readyPct']}%)',
+            icon: Icons.verified_user_rounded,
+            badgeBg: const Color(0xFFDCFCE7),
+            borderColor: const Color(0xFF86EFAC),
+            textColor: const Color(0xFF15803D),
+            isSelected: _activeLeadTab == 'fullPaid',
+            onTap: () => setState(() => _activeLeadTab = 'fullPaid'),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildMetricTile(
-      String title,
-      String value,
-      Color bgColor,
-      Color borderColor,
-      Color textColor,
-      ) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor, width: 1.2),
-      ),
-      child: Column(
-        children: [
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: textColor,
-              fontSize: 10.5,
-              fontWeight: FontWeight.bold,
-            ),
+  Widget _buildMetricPillCard({
+    required String title,
+    required String value,
+    required String footerText,
+    required IconData icon,
+    required Color badgeBg,
+    required Color borderColor,
+    required Color textColor,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        decoration: BoxDecoration(
+          color: badgeBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? textColor : borderColor,
+            width: isSelected ? 2.0 : 1.2,
           ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: TextStyle(
-              color: textColor,
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: textColor, size: 18),
+            const SizedBox(height: 3),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 2),
+            Text(
+              value,
+              style: TextStyle(
+                color: textColor,
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                height: 1.1,
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                footerText,
+                style: TextStyle(
+                  color: textColor.withValues(alpha: 0.85),
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -975,34 +1208,22 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
     final pilgrimName = lead['pilgrim_name'].toString();
     final whatsappDigits = lead['whatsapp_digits'].toString();
     final mobileDisplay = lead['mobile'].toString();
+    final timeText = lead['time_text'].toString();
     final pkgTitle = lead['package_title'].toString();
+    final detailsText = lead['details_text'].toString();
     final city = lead['city_display'].toString();
-    final seatsCount = lead['seats_count'] as int;
-    final roomSharing = lead['room_sharing'].toString();
-    final isConverted = lead['is_converted'] == true;
 
-    final currentDocStatus = _docStatusMap[leadId] ?? 'Not Submitted';
-    final currentPayStatus = _paymentStatusMap[leadId] ?? 'Not Paid';
+    final currentDoc = _docStatusMap[leadId] ?? 'Not Submitted';
+    final currentPay = _paymentStatusMap[leadId] ?? 'Not Paid';
     final currentLeadStatus = _leadStatusMap[leadId] ?? 'Select';
 
     final isUpdatingDoc = _isUpdatingDocMap[leadId] == true;
     final isUpdatingPay = _isUpdatingPayMap[leadId] == true;
     final isUpdatingLead = _isUpdatingLeadMap[leadId] == true;
 
-    final docScheme = _getDocColorScheme(currentDocStatus);
-    final payScheme = _getPaymentColorScheme(currentPayStatus);
+    final docScheme = _getDocColorScheme(currentDoc);
+    final payScheme = _getPaymentColorScheme(currentPay);
     final leadScheme = _getLeadColorScheme(currentLeadStatus);
-
-    final canConfirmBooking = isConverted ||
-        (currentDocStatus == 'Full Submitted' &&
-            currentPayStatus == 'Full Paid');
-
-    final List<String> availableLeadOptions = _leadStatusOptions.where((opt) {
-      if (opt == 'Confirmed Booking') {
-        return canConfirmBooking;
-      }
-      return true;
-    }).toList();
 
     final initials = ApiService.computeSmartInitials(pilgrimName);
 
@@ -1013,8 +1234,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color:
-          isConverted ? const Color(0xFF86EFAC) : const Color(0xFFE2E8F0),
+          color: const Color(0xFFE2E8F0),
           width: 1.2,
         ),
         boxShadow: [
@@ -1071,19 +1291,15 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(
-                            color: isConverted
-                                ? const Color(0xFFDCFCE7)
-                                : const Color(0xFFF3E8FF),
+                            color: const Color(0xFFF1F5F9),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             leadCode,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
-                              color: isConverted
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFF6D28D9),
+                              color: Color(0xFF475569),
                             ),
                           ),
                         ),
@@ -1146,9 +1362,30 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 10),
-
+          RichText(
+            text: TextSpan(
+              children: [
+                const TextSpan(
+                  text: 'Details : ',
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                TextSpan(
+                  text: detailsText,
+                  style: const TextStyle(
+                    color: Color(0xFF334155),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
           RichText(
             text: TextSpan(
               children: [
@@ -1156,7 +1393,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                   text: 'Package : ',
                   style: TextStyle(
                     color: Color(0xFF0F172A),
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -1164,21 +1401,19 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                   text: pkgTitle,
                   style: const TextStyle(
                     color: Color(0xFF15803D),
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
               ],
             ),
           ),
-
           const SizedBox(height: 4),
-
           RichText(
             text: TextSpan(
               children: [
                 const TextSpan(
-                  text: 'Seats & Room : ',
+                  text: 'Lead Created : ',
                   style: TextStyle(
                     color: Color(0xFF0F172A),
                     fontSize: 12.5,
@@ -1186,8 +1421,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                   ),
                 ),
                 TextSpan(
-                  text:
-                  '$seatsCount Seat${seatsCount > 1 ? 's' : ''} • $roomSharing',
+                  text: timeText,
                   style: const TextStyle(
                     color: Color(0xFF475569),
                     fontSize: 12.5,
@@ -1197,9 +1431,7 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 4),
-
           RichText(
             text: TextSpan(
               children: [
@@ -1222,102 +1454,89 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 14),
 
-          const SizedBox(height: 12),
-
+          // 1. DOCS STATUS (Dropdown on Left, Submit on Right)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Passport/Document Status :',
+                'Docs Status :',
                 style: TextStyle(
                   color: Color(0xFF0F172A),
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               const SizedBox(height: 4),
-              SizedBox(
-                height: 38,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        height: 38,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: docScheme['bg'],
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: docScheme['border']!, width: 1.2),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: _docOptions.contains(currentDocStatus)
-                                ? currentDocStatus
-                                : 'Not Submitted',
-                            icon: Icon(Icons.keyboard_arrow_down_rounded,
-                                color: docScheme['text'], size: 18),
-                            isDense: true,
-                            isExpanded: true,
-                            style: TextStyle(
-                              color: docScheme['text'],
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            items: _docOptions.map((opt) {
-                              final scheme = _getDocColorScheme(opt);
-                              return DropdownMenuItem<String>(
-                                value: opt,
-                                child: Text(
-                                  opt,
-                                  style: TextStyle(
-                                    color: scheme['text'],
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                            onChanged: isConverted
-                                ? null
-                                : (val) {
-                              if (val != null) {
-                                setState(() {
-                                  _docStatusMap[leadId] = val;
-                                  if (val != 'Full Submitted' &&
-                                      _leadStatusMap[leadId] ==
-                                          'Confirmed Booking') {
-                                    _leadStatusMap[leadId] = 'Select';
-                                  }
-                                });
-                              }
-                            },
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: docScheme['bg'],
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: docScheme['border']!, width: 1.2),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _docOptions.contains(currentDoc)
+                              ? currentDoc
+                              : 'Not Submitted',
+                          icon: Icon(Icons.keyboard_arrow_down_rounded,
+                              color: docScheme['text'], size: 18),
+                          isExpanded: true,
+                          style: TextStyle(
+                            color: docScheme['text'],
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
                           ),
+                          items: _docOptions.map((opt) {
+                            final scheme = _getDocColorScheme(opt);
+                            return DropdownMenuItem<String>(
+                              value: opt,
+                              child: Text(
+                                opt,
+                                style: TextStyle(
+                                  color: scheme['text'],
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: isUpdatingDoc
+                              ? null
+                              : (val) {
+                            if (val != null) {
+                              setState(() => _docStatusMap[leadId] = val);
+                            }
+                          },
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 80,
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    height: 38,
+                    child: AppButtons.primary(
+                      text: 'Submit',
+                      isLoading: isUpdatingDoc,
+                      borderRadius: 10,
                       height: 38,
-                      child: AppButtons.primary(
-                        text: 'Submit',
-                        isLoading: isUpdatingDoc,
-                        borderRadius: 10,
-                        height: 38,
-                        onPressed:
-                        isConverted ? () {} : () => _handleDocSubmit(lead),
-                      ),
+                      onPressed: () => _handleDocSubmit(lead),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ],
           ),
 
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
+          // 2. PAYMENT STATUS (Dropdown on Left, Submit on Right)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1325,190 +1544,154 @@ class _AgentLeadsScreenState extends State<AgentLeadsScreen> {
                 'Payment Status :',
                 style: TextStyle(
                   color: Color(0xFF0F172A),
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               const SizedBox(height: 4),
-              SizedBox(
-                height: 38,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        height: 38,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: payScheme['bg'],
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: payScheme['border']!, width: 1.2),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: _paymentOptions.contains(currentPayStatus)
-                                ? currentPayStatus
-                                : 'Not Paid',
-                            icon: Icon(Icons.keyboard_arrow_down_rounded,
-                                color: payScheme['text'], size: 18),
-                            isDense: true,
-                            isExpanded: true,
-                            style: TextStyle(
-                              color: payScheme['text'],
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            items: _paymentOptions.map((opt) {
-                              final scheme = _getPaymentColorScheme(opt);
-                              return DropdownMenuItem<String>(
-                                value: opt,
-                                child: Text(
-                                  opt,
-                                  style: TextStyle(
-                                    color: scheme['text'],
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                            onChanged: isConverted
-                                ? null
-                                : (val) {
-                              if (val != null) {
-                                setState(() {
-                                  _paymentStatusMap[leadId] = val;
-                                  if (val != 'Full Paid' &&
-                                      _leadStatusMap[leadId] ==
-                                          'Confirmed Booking') {
-                                    _leadStatusMap[leadId] = 'Select';
-                                  }
-                                });
-                              }
-                            },
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: payScheme['bg'],
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: payScheme['border']!, width: 1.2),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _paymentOptions.contains(currentPay)
+                              ? currentPay
+                              : 'Not Paid',
+                          icon: Icon(Icons.keyboard_arrow_down_rounded,
+                              color: payScheme['text'], size: 18),
+                          isExpanded: true,
+                          style: TextStyle(
+                            color: payScheme['text'],
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
                           ),
+                          items: _paymentOptions.map((opt) {
+                            final scheme = _getPaymentColorScheme(opt);
+                            return DropdownMenuItem<String>(
+                              value: opt,
+                              child: Text(
+                                opt,
+                                style: TextStyle(
+                                  color: scheme['text'],
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: isUpdatingPay
+                              ? null
+                              : (val) {
+                            if (val != null) {
+                              setState(() => _paymentStatusMap[leadId] = val);
+                            }
+                          },
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 80,
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    height: 38,
+                    child: AppButtons.primary(
+                      text: 'Submit',
+                      isLoading: isUpdatingPay,
+                      borderRadius: 10,
                       height: 38,
-                      child: AppButtons.primary(
-                        text: 'Submit',
-                        isLoading: isUpdatingPay,
-                        borderRadius: 10,
-                        height: 38,
-                        onPressed: isConverted
-                            ? () {}
-                            : () => _handlePaymentSubmit(lead),
-                      ),
+                      onPressed: () => _handlePaymentSubmit(lead),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ],
           ),
 
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
+          // 3. LEAD ACTION (Dropdown on Left, Submit/Confirm on Right)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Lead Status :',
-                    style: TextStyle(
-                      color: Color(0xFF0F172A),
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  if (!canConfirmBooking)
-                    const Text(
-                      '(Full Docs & Payment required)',
-                      style: TextStyle(
-                        color: Color(0xFFD97706),
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                ],
+              const Text(
+                'Lead Action :',
+                style: TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 4),
-              SizedBox(
-                height: 38,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        height: 38,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: leadScheme['bg'],
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: leadScheme['border']!, width: 1.2),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: availableLeadOptions
-                                .contains(currentLeadStatus)
-                                ? currentLeadStatus
-                                : 'Select',
-                            icon: Icon(Icons.keyboard_arrow_down_rounded,
-                                color: leadScheme['text'], size: 18),
-                            isDense: true,
-                            isExpanded: true,
-                            style: TextStyle(
-                              color: leadScheme['text'],
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            items: availableLeadOptions.map((opt) {
-                              final scheme = _getLeadColorScheme(opt);
-                              return DropdownMenuItem<String>(
-                                value: opt,
-                                child: Text(
-                                  opt,
-                                  style: TextStyle(
-                                    color: scheme['text'],
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                            onChanged: isConverted
-                                ? null
-                                : (val) {
-                              if (val != null) {
-                                setState(
-                                        () => _leadStatusMap[leadId] = val);
-                              }
-                            },
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: leadScheme['bg'],
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: leadScheme['border']!, width: 1.2),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _leadStatusOptions.contains(currentLeadStatus)
+                              ? currentLeadStatus
+                              : 'Select',
+                          icon: Icon(Icons.keyboard_arrow_down_rounded,
+                              color: leadScheme['text'], size: 18),
+                          isExpanded: true,
+                          style: TextStyle(
+                            color: leadScheme['text'],
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
                           ),
+                          items: _leadStatusOptions.map((opt) {
+                            final itemScheme = _getLeadColorScheme(opt);
+                            return DropdownMenuItem<String>(
+                              value: opt,
+                              child: Text(
+                                opt,
+                                style: TextStyle(
+                                  color: itemScheme['text'],
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() {
+                                _leadStatusMap[leadId] = val;
+                              });
+                            }
+                          },
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 88,
-                      height: 38,
-                      child: AppButtons.primary(
-                        text: isConverted ? 'Booked ✓' : 'Submit',
-                        isLoading: isUpdatingLead,
-                        borderRadius: 10,
-                        height: 38,
-                        onPressed: isConverted
-                            ? () {}
-                            : () => _handleLeadStatusSubmit(lead),
-                      ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    height: 40,
+                    child: AppButtons.primary(
+                      text: currentLeadStatus == 'Confirmed Booking'
+                          ? 'Confirm Booking'
+                          : 'Submit',
+                      isLoading: isUpdatingLead,
+                      borderRadius: 12,
+                      height: 40,
+                      onPressed: () => _handleLeadStatusSubmit(lead),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ],
           ),

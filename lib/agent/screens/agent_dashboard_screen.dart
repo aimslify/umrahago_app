@@ -9,17 +9,11 @@ import '../widgets/agent_glass_metric_card.dart';
 import '../widgets/agent_new_booking_modal.dart';
 import '../widgets/agent_quick_action_button.dart';
 import '../widgets/agent_subscription_banner.dart';
-import '../widgets/agent_task_banners.dart';
 import '../widgets/agent_top_packages_card.dart';
-import 'agent_action_docs_screen.dart';
-import 'agent_action_required_screen.dart';
 import 'agent_bookings_screen.dart';
 import 'agent_callbacks_screen.dart';
 import 'agent_enquiries_screen.dart';
 import 'agent_leads_screen.dart';
-import 'agent_overdue_screen.dart';
-import 'agent_payment_due_screen.dart';
-import 'agent_pending_followups_screen.dart';
 import 'agent_registration_screen.dart';
 import 'create_package_screen.dart';
 
@@ -41,368 +35,420 @@ class AgentDashboardScreen extends StatefulWidget {
 
 class _AgentDashboardScreenState extends State<AgentDashboardScreen>
     with SingleTickerProviderStateMixin {
-  AnimationController? _cardAnimController;
-  late Razorpay _razorpay;
+AnimationController? _cardAnimController;
+late Razorpay _razorpay;
 
-  bool _isLoadingAgentData = true;
-  bool _isProcessingPayment = false;
-  String? _pendingRazorpayOrderId;
+bool _isLoadingAgentData = true;
+bool _hasDashboardDataArrived = false;
+bool _isProcessingPayment = false;
+String? _pendingRazorpayOrderId;
 
-  JsonMap? _agencyProfile;
-  int _openEnquiriesCount = 0;
-  int _totalLeadsCount = 0;
-  int _activeBookingsCount = 0;
-  int _totalPackagesCount = 0;
-  int _activePackagesCount = 0;
-  int _draftPackagesCount = 0;
+JsonMap? _agencyProfile;
+int _openEnquiriesCount = 0;
+int _totalLeadsCount = 0;
+int _activeBookingsCount = 0;
+int _totalPackagesCount = 0;
+int _activePackagesCount = 0;
+int _draftPackagesCount = 0;
 
-  List<JsonMap> _agentTopPackages = <JsonMap>[];
+List<JsonMap> _todaysCallbacks = [];
+List<JsonMap> _agentTopPackages = [];
 
-  @override
-  void initState() {
-    super.initState();
-    _agencyProfile = widget.userData;
-    _initAnimation();
-    _initRazorpay();
-    _loadLiveAgentData();
-  }
+@override
+void initState() {
+super.initState();
+_agencyProfile = widget.userData;
+_initAnimation();
+_initRazorpay();
+ApiService.agentCrmVersion.addListener(_onCrmChangedExternally);
+_loadLiveAgentData();
+}
 
-  void _initRazorpay() {
-    _razorpay = Razorpay();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handleRazorpaySuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handleRazorpayError);
-    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
-  }
+void _initRazorpay() {
+_razorpay = Razorpay();
+_razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handleRazorpaySuccess);
+_razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handleRazorpayError);
+_razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
+}
 
-  void _initAnimation() {
-    _cardAnimController ??= AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    )..forward();
-  }
+void _initAnimation() {
+_cardAnimController ??= AnimationController(
+vsync: this,
+duration: const Duration(milliseconds: 900),
+)..forward();
+}
 
-  @override
-  void dispose() {
-    _razorpay.clear();
-    _cardAnimController?.dispose();
-    super.dispose();
-  }
+@override
+void dispose() {
+ApiService.agentCrmVersion.removeListener(_onCrmChangedExternally);
+_razorpay.clear();
+_cardAnimController?.dispose();
+super.dispose();
+}
 
-  bool get _isKycApproved =>
-      (_agencyProfile?['verification_status'] ??
-          widget.userData?['verification_status'] ??
-          'Approved') ==
-          'Approved';
+void _onCrmChangedExternally() {
+if (mounted && !_isLoadingAgentData) {
+_loadLiveAgentData(silent: true);
+}
+}
 
-  AgentPlanState get _planState =>
-      AgentPlanState.fromAgencyJson(_agencyProfile ?? widget.userData);
+bool get _isKycApproved =>
+(_agencyProfile?['verification_status'] ??
+widget.userData?['verification_status'] ??
+'Approved') ==
+'Approved';
 
-  String get _liveAgentName {
-    final agencyName = (_agencyProfile?['agency_name'] ??
-        widget.userData?['agency_name'] ??
-        '')
-        .toString()
-        .trim();
-    if (agencyName.isNotEmpty) return agencyName;
+AgentPlanState get _planState =>
+AgentPlanState.fromAgencyJson(_agencyProfile ?? widget.userData);
 
-    final ownerName =
-    (_agencyProfile?['owner_name'] ?? widget.userData?['full_name'] ?? '')
-        .toString()
-        .trim();
-    if (ownerName.isNotEmpty) return ownerName;
+String get _liveAgentName {
+final agencyName = (_agencyProfile?['agency_name'] ??
+widget.userData?['agency_name'] ??
+'')
+.toString()
+.trim();
+if (agencyName.isNotEmpty) return agencyName;
 
-    return 'UmrahaGo Partner';
-  }
+final ownerName =
+(_agencyProfile?['owner_name'] ?? widget.userData?['full_name'] ?? '')
+.toString()
+.trim();
+if (ownerName.isNotEmpty) return ownerName;
 
-  String get _agencyCode => (_agencyProfile?['agency_code'] ??
-      widget.userData?['agency_code'] ??
-      'UGA1001')
-      .toString();
+return 'UmrahaGo Partner';
+}
 
-  Future<void> _loadLiveAgentData() async {
-    setState(() => _isLoadingAgentData = true);
+String get _agencyCode => (_agencyProfile?['agency_code'] ??
+widget.userData?['agency_code'] ??
+'UGA1001')
+.toString();
 
-    final results = await Future.wait<dynamic>([
-      ApiService.fetchAgentProfile(),
-      ApiService.fetchAgentDashboardData(),
-      ApiService.fetchAgentOwnPackages(),
-      ApiService.fetchBookings(),
-    ]);
+Future<void> _loadLiveAgentData({bool silent = false}) async {
+if (!silent && mounted) {
+setState(() => _isLoadingAgentData = true);
+}
 
-    if (!mounted) return;
+final results = await Future.wait([
+ApiService.fetchAgentProfile(),
+ApiService.fetchAgentDashboardData(),
+ApiService.fetchAgentOwnPackages(),
+ApiService.fetchBookings(),
+]);
 
-    final JsonMap? freshProfile =
-    results[0] is Map ? JsonMap.from(results[0] as Map) : null;
-    final JsonMap? dashboard =
-    results[1] is Map ? JsonMap.from(results[1] as Map) : null;
-    final List<dynamic> ownPackages =
-    results[2] is List ? (results[2] as List<dynamic>) : const [];
-    final List<dynamic> bookings =
-    results[3] is List ? (results[3] as List<dynamic>) : const [];
+if (!mounted) return;
 
-    final rawDashAgency = dashboard?['agency'];
-    final rawStats = dashboard?['stats'];
-    final JsonMap? dashAgency =
-    rawDashAgency is Map ? JsonMap.from(rawDashAgency) : null;
-    final JsonMap? stats = rawStats is Map ? JsonMap.from(rawStats) : null;
+final JsonMap? freshProfile =
+results[0] is Map ? JsonMap.from(results[0] as Map) : null;
+final JsonMap? dashboard =
+results[1] is Map ? JsonMap.from(results[1] as Map) : null;
+final List<dynamic> ownPackages =
+results[2] is List ? (results[2] as List<dynamic>) : const [];
+final List<dynamic> bookings =
+results[3] is List ? (results[3] as List<dynamic>) : const [];
 
-    final JsonMap mergedAgency = <String, dynamic>{
-      ...?widget.userData,
-      ...?dashAgency,
-      ...?freshProfile,
-    };
+final rawDashAgency = dashboard?['agency'];
+final rawStats = dashboard?['stats'];
+final JsonMap? dashAgency =
+rawDashAgency is Map ? JsonMap.from(rawDashAgency) : null;
+final JsonMap? stats = rawStats is Map ? JsonMap.from(rawStats) : null;
 
-    int computedActivePkgs = 0;
-    int computedDraftPkgs = 0;
-    final List<JsonMap> computedPackages = <JsonMap>[];
+// Extract ONLY real scheduled Call-Back items once dashboard response arrives
+final List<JsonMap> arrivedCallbacks = [];
+final bool hasValidDashboard =
+dashboard != null && dashboard['success'] == true;
 
-    for (final pkg in ownPackages) {
-      if (pkg is! Map) continue;
-      final pkgStatus =
-      (pkg['status'] ?? pkg['package_status'] ?? '').toString();
-      if (pkgStatus == 'Published') {
-        computedActivePkgs++;
-      } else if (pkgStatus == 'Draft') {
-        computedDraftPkgs++;
-      }
+if (hasValidDashboard && dashboard['todays_callbacks'] is List) {
+for (final item in (dashboard['todays_callbacks'] as List)) {
+if (item is Map) {
+final cb = JsonMap.from(item);
+final sub = (cb['substate'] ?? 'Call_Back_Request')
+.toString()
+.trim()
+.toLowerCase();
+final st = (cb['status'] ?? 'Active').toString().trim().toLowerCase();
+if (st == 'active' &&
+cb['lead_id'] == null &&
+sub == 'call_back_request') {
+arrivedCallbacks.add(cb);
+}
+}
+}
+}
 
-      final pkgId = pkg['package_id'] ?? pkg['id'];
-      int seatsBooked = 0;
-      for (final b in bookings) {
-        if (b is Map &&
-            b['package_id'] == pkgId &&
-            b['booking_status'] != 'Cancelled') {
-          seatsBooked += int.tryParse('${b['seats_booked'] ?? 1}') ?? 1;
-        }
-      }
-      computedPackages.add(<String, dynamic>{
-        'id': pkgId,
-        'title':
-        (pkg['pkg_name'] ?? pkg['title'] ?? 'Umrah Package').toString(),
-        'duration_days': int.tryParse(
-            '${pkg['trip_duration'] ?? pkg['duration_days'] ?? 15}') ??
-            15,
-        'cover_image_url':
-        ApiService.getImageUrl(pkg['banner_image_url']?.toString()),
-        'computed_bookings': seatsBooked,
-      });
-    }
+final JsonMap mergedAgency = {
+...?widget.userData,
+...?dashAgency,
+...?freshProfile,
+};
 
-    computedPackages.sort(
-          (a, b) =>
-          (b['computed_bookings'] as int).compareTo(a['computed_bookings'] as int),
-    );
+final int currentAgentId = int.tryParse(
+'${mergedAgency['agent_id'] ?? widget.userData?['agent_id'] ?? 0}',
+) ??
+0;
 
-    setState(() {
-      _agencyProfile = mergedAgency.isNotEmpty ? mergedAgency : widget.userData;
-      _totalPackagesCount =
-          int.tryParse('${stats?['total_packages'] ?? ownPackages.length}') ??
-              ownPackages.length;
-      _activePackagesCount = int.tryParse(
-          '${stats?['active_packages'] ?? computedActivePkgs}') ??
-          computedActivePkgs;
-      _draftPackagesCount =
-          int.tryParse('${stats?['draft_packages'] ?? computedDraftPkgs}') ??
-              computedDraftPkgs;
-      _openEnquiriesCount = int.tryParse(
-          '${stats?['active_enquiries'] ?? stats?['total_enquiries'] ?? 0}') ??
-          0;
-      _totalLeadsCount = int.tryParse('${stats?['total_leads'] ?? 0}') ?? 0;
-      _activeBookingsCount =
-          int.tryParse('${stats?['total_bookings'] ?? bookings.length}') ?? 0;
-      _agentTopPackages = computedPackages;
-      _isLoadingAgentData = false;
-    });
-  }
+int computedActivePkgs = 0;
+int computedDraftPkgs = 0;
+final List<JsonMap> computedPackages = [];
 
-  // ===========================================================================
-  // SUBSCRIPTION RENEWAL FLOW (Uses ApiService with Auto-Host Fallback)
-  // ===========================================================================
-  void _openSubscriptionRenewalSheet() {
-    final plan = _planState;
-    final utrController = TextEditingController();
+for (final pkg in ownPackages) {
+if (pkg is! Map) continue;
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) {
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
-          ),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFCBD5E1),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE8F2EC),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Icon(
-                        Icons.workspace_premium_rounded,
-                        color: AppColors.primary,
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Partner Monthly License • ${plan.formattedPrice}',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            plan.isExpired
-                                ? 'Activates 1 full calendar month from today'
-                                : 'Stacks +1 calendar month onto ${plan.formattedExpiryDate} (0 days lost)',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: _isProcessingPayment
-                        ? null
-                        : () {
-                      Navigator.pop(sheetCtx);
-                      _startOnlineSubscriptionCheckout();
-                    },
-                    icon: const Icon(Icons.bolt_rounded, size: 20),
-                    label: Text(
-                      'Pay ${plan.formattedPrice} Instant Online (UPI / Card)',
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Row(
-                  children: [
-                    Expanded(child: Divider()),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        'OR SUBMIT OFFLINE UPI / BANK UTR',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    Expanded(child: Divider()),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: utrController,
-                        decoration: InputDecoration(
-                          hintText: 'Enter 12-digit UPI UTR / Bank Ref',
-                          hintStyle: const TextStyle(fontSize: 12),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 13,
-                          ),
-                          filled: true,
-                          fillColor: const Color(0xFFF8FAFC),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    ElevatedButton(
-                      onPressed: () {
-                        final utr = utrController.text.trim();
-                        if (utr.isEmpty) return;
-                        Navigator.pop(sheetCtx);
-                        _submitOfflineUtrReference(utr);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFD97706),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 13,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Submit UTR',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
+// Strict ownership guard: only keep packages created by this logged-in agent
+final int pkgOwnerId =
+int.tryParse('${pkg['agent_id'] ?? pkg['agency_id'] ?? 0}') ?? 0;
+if (currentAgentId > 0 && pkgOwnerId > 0 && pkgOwnerId != currentAgentId) {
+continue;
+}
+
+final pkgStatus =
+(pkg['status'] ?? pkg['package_status'] ?? '').toString();
+if (pkgStatus == 'Published') {
+computedActivePkgs++;
+} else if (pkgStatus == 'Draft') {
+computedDraftPkgs++;
+}
+
+final pkgId = pkg['package_id'] ?? pkg['id'];
+int seatsBooked = 0;
+for (final b in bookings) {
+if (b is Map &&
+b['package_id'] == pkgId &&
+b['booking_status'] != 'Cancelled') {
+seatsBooked += int.tryParse('${b['seats_booked'] ?? 1}') ?? 1;
+}
+}
+computedPackages.add({
+'id': pkgId,
+'title':
+(pkg['pkg_name'] ?? pkg['title'] ?? 'Umrah Package').toString(),
+'duration_days': int.tryParse(
+'${pkg['trip_duration'] ?? pkg['duration_days'] ?? 15}',
+) ??
+15,
+'cover_image_url':
+ApiService.getImageUrl(pkg['banner_image_url']?.toString()),
+'computed_bookings': seatsBooked,
+});
+}
+
+computedPackages.sort(
+(a, b) => (b['computed_bookings'] as int)
+.compareTo(a['computed_bookings'] as int),
+);
+
+setState(() {
+_agencyProfile = mergedAgency.isNotEmpty ? mergedAgency : widget.userData;
+_totalPackagesCount =
+int.tryParse('${stats?['total_packages'] ?? ownPackages.length}') ??
+ownPackages.length;
+_activePackagesCount = int.tryParse(
+'${stats?['active_packages'] ?? computedActivePkgs}',
+) ??
+computedActivePkgs;
+_draftPackagesCount =
+int.tryParse('${stats?['draft_packages'] ?? computedDraftPkgs}') ??
+computedDraftPkgs;
+_openEnquiriesCount = int.tryParse(
+'${stats?['active_enquiries'] ?? stats?['total_enquiries'] ?? 0}',
+) ??
+0;
+_totalLeadsCount = int.tryParse('${stats?['total_leads'] ?? 0}') ?? 0;
+_activeBookingsCount =
+int.tryParse('${stats?['total_bookings'] ?? bookings.length}') ?? 0;
+_todaysCallbacks = arrivedCallbacks;
+_hasDashboardDataArrived = hasValidDashboard;
+_agentTopPackages = computedPackages;
+_isLoadingAgentData = false;
+});
+}
+
+// ===========================================================================
+// SUBSCRIPTION RENEWAL FLOW
+// ===========================================================================
+void _openSubscriptionRenewalSheet() {
+final plan = _planState;
+final utrController = TextEditingController();
+
+showModalBottomSheet(
+context: context,
+isScrollControlled: true,
+backgroundColor: Colors.transparent,
+builder: (sheetCtx) {
+return Padding(
+padding: EdgeInsets.only(
+bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
+),
+child: Container(
+padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
+decoration: const BoxDecoration(
+color: Colors.white,
+borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+),
+child: Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Center(
+child: Container(
+width: 42,
+height: 4,
+decoration: BoxDecoration(
+color: const Color(0xFFCBD5E1),
+borderRadius: BorderRadius.circular(4),
+),
+),
+),
+const SizedBox(height: 16),
+Row(
+children: [
+Container(
+padding: const EdgeInsets.all(10),
+decoration: BoxDecoration(
+color: const Color(0xFFE8F2EC),
+borderRadius: BorderRadius.circular(14),
+),
+child: const Icon(
+Icons.workspace_premium_rounded,
+color: AppColors.primary,
+size: 24,
+),
+),
+const SizedBox(width: 12),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(
+'Partner Monthly License • ${plan.formattedPrice}',
+style: const TextStyle(
+fontSize: 16,
+fontWeight: FontWeight.w800,
+color: AppColors.primary,
+),
+),
+const SizedBox(height: 2),
+Text(
+plan.isExpired
+? 'Activates 1 full calendar month from today'
+: 'Stacks +1 calendar month onto ${plan.formattedExpiryDate} (0 days lost)',
+style: const TextStyle(
+fontSize: 11.5,
+color: AppColors.textSecondary,
+),
+),
+],
+),
+),
+],
+),
+const SizedBox(height: 18),
+SizedBox(
+width: double.infinity,
+height: 48,
+child: ElevatedButton.icon(
+onPressed: _isProcessingPayment
+? null
+: () {
+Navigator.pop(sheetCtx);
+_startOnlineSubscriptionCheckout();
+},
+icon: const Icon(Icons.bolt_rounded, size: 20),
+label: Text(
+'Pay ${plan.formattedPrice} Instant Online (UPI / Card)',
+style: const TextStyle(
+fontSize: 13.5,
+fontWeight: FontWeight.bold,
+),
+),
+style: ElevatedButton.styleFrom(
+backgroundColor: AppColors.primary,
+foregroundColor: Colors.white,
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(14),
+),
+),
+),
+),
+const SizedBox(height: 16),
+const Row(
+children: [
+Expanded(child: Divider()),
+Padding(
+padding: EdgeInsets.symmetric(horizontal: 10),
+child: Text(
+'OR SUBMIT OFFLINE UPI / BANK UTR',
+style: TextStyle(
+fontSize: 10.5,
+fontWeight: FontWeight.w800,
+color: AppColors.textSecondary,
+),
+),
+),
+Expanded(child: Divider()),
+],
+),
+const SizedBox(height: 12),
+Row(
+children: [
+Expanded(
+child: TextField(
+controller: utrController,
+decoration: InputDecoration(
+hintText: 'Enter 12-digit UPI UTR / Bank Ref',
+hintStyle: const TextStyle(fontSize: 12),
+isDense: true,
+contentPadding: const EdgeInsets.symmetric(
+horizontal: 14,
+vertical: 13,
+),
+filled: true,
+fillColor: const Color(0xFFF8FAFC),
+border: OutlineInputBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+),
+),
+const SizedBox(width: 10),
+ElevatedButton(
+onPressed: () {
+final utr = utrController.text.trim();
+if (utr.isEmpty) return;
+Navigator.pop(sheetCtx);
+_submitOfflineUtrReference(utr);
+},
+style: ElevatedButton.styleFrom(
+backgroundColor: const Color(0xFFD97706),
+foregroundColor: Colors.white,
+padding: const EdgeInsets.symmetric(
+horizontal: 16,
+vertical: 13,
+),
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+child: const Text(
+'Submit UTR',
+style: TextStyle(
+fontSize: 12.5,
+fontWeight: FontWeight.bold,
+),
+),
+),
+],
+),
+],
+),
+),
+);
+},
+);
+}
 
   Future<void> _startOnlineSubscriptionCheckout() async {
     setState(() => _isProcessingPayment = true);
     try {
-      // planId: 0 -> Backend auto-selects active monthly plan & applies custom_monthly_price_inr if set
       final data = await ApiService.createSubscriptionOrder(0);
       if (data == null || data['success'] != true) {
         if (!mounted) return;
@@ -432,7 +478,7 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen>
         return;
       }
 
-      final options = <String, dynamic>{
+      final JsonMap options = {
         'key': data['razorpay_key_id'],
         'amount': data['amount_paise'],
         'name': 'UmrahaGo Partner',
@@ -555,6 +601,9 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen>
     final topPadding = MediaQuery.of(context).padding.top;
     final plan = _planState;
     final isCreateLocked = _isKycApproved && plan.isPackageCreationLocked;
+    final showTodaysCallBacks = !_isLoadingAgentData &&
+        _hasDashboardDataArrived &&
+        _todaysCallbacks.isNotEmpty;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -572,7 +621,7 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen>
                 agentName: '$_liveAgentName ($_agencyCode)',
                 topPadding: topPadding,
                 notificationCount: _openEnquiriesCount,
-                onNotificationTap: _loadLiveAgentData,
+                onNotificationTap: () => _loadLiveAgentData(),
               ),
             ),
             SliverToBoxAdapter(
@@ -596,30 +645,37 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen>
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.layers_rounded,
-                                color: Color(0xFF16A34A),
-                                size: 22,
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                height: 18,
-                                width: 2.5,
-                                color: const Color(0xFFD4AF37),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Overview ($_activePackagesCount Live • $_draftPackagesCount Draft)',
-                                style: const TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.bold,
+                          Expanded(
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.layers_rounded,
+                                  color: Color(0xFF16A34A),
+                                  size: 22,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 6),
+                                Container(
+                                  height: 18,
+                                  width: 2.5,
+                                  color: const Color(0xFFD4AF37),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Overview ($_totalPackagesCount Pkgs • $_activePackagesCount Live • $_draftPackagesCount Draft)',
+                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 1,
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 6),
                           const Animated3DLiveTag(),
                         ],
                       ),
@@ -678,78 +734,15 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen>
                         ],
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    StaggeredAnimatedItem(
-                      index: 2,
-                      child: TodaysTaskBannerCard(
-                        onCallbacksTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => AgentCallbacksScreen(
-                                userData: _agencyProfile,
-                              ),
-                            ),
-                          );
-                        },
-                        onActionDocsTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => AgentActionDocsScreen(
-                                userData: _agencyProfile,
-                              ),
-                            ),
-                          );
-                        },
-                        onPaymentDueTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => AgentPaymentDueScreen(
-                                userData: _agencyProfile,
-                              ),
-                            ),
-                          );
-                        },
+
+                    // TODAY'S TASKS: Shown ONLY when live Call-Back data has arrived and is non-empty!
+                    if (showTodaysCallBacks) ...[
+                      const SizedBox(height: 14),
+                      StaggeredAnimatedItem(
+                        index: 2,
+                        child: _buildLiveTodaysCallBackCard(),
                       ),
-                    ),
-                    const SizedBox(height: 14),
-                    StaggeredAnimatedItem(
-                      index: 3,
-                      child: ActionRequiredBannerCard(
-                        onPendingTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => AgentPendingFollowupsScreen(
-                                userData: _agencyProfile,
-                              ),
-                            ),
-                          );
-                        },
-                        onActionTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => AgentActionRequiredScreen(
-                                userData: _agencyProfile,
-                              ),
-                            ),
-                          );
-                        },
-                        onOverdueTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => AgentOverdueScreen(
-                                userData: _agencyProfile,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                    ],
                     const SizedBox(height: 14),
                     StaggeredAnimatedItem(
                       index: 4,
@@ -794,13 +787,206 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen>
                     const SizedBox(height: 18),
                     StaggeredAnimatedItem(
                       index: 5,
-                      child: TopPackagesByBookingsSection(
+                      child: _isLoadingAgentData
+                          ? const SizedBox.shrink()
+                          : (_agentTopPackages.isEmpty
+                          ? _buildEmptyTopPackagesState(context)
+                          : TopPackagesByBookingsSection(
                         agentTopPackages: List.from(_agentTopPackages),
-                      ),
+                      )),
                     ),
                     const SizedBox(height: 90),
                   ],
                 ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Empty state shown when a fresh agent has 0 packages (no fallback/mock cards)
+  Widget _buildEmptyTopPackagesState(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Top Packages',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.borderLight),
+          ),
+          child: Column(
+            children: [
+              const Icon(
+                Icons.inventory_2_outlined,
+                color: AppColors.primary,
+                size: 36,
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'No Packages Created Yet',
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Your top packages will appear here live once you publish your first Umrah package.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                onPressed: () => _handleCreatePackageTap(context),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text(
+                  'Create First Package',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Dynamic Today's Tasks section showing ONLY arrived Call-Back summary
+  Widget _buildLiveTodaysCallBackCard() {
+    final totalCb = _todaysCallbacks.length;
+
+    void openCallbacksScreen() {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => AgentCallbacksScreen(
+            userData: _agencyProfile,
+          ),
+        ),
+      ).then((_) => _loadLiveAgentData(silent: true));
+    }
+
+    return InkWell(
+      onTap: openCallbacksScreen,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFFF0FDF4), Color(0xFFFFFFFF)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFF86EFAC), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF064E3B).withValues(alpha: 0.07),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(
+                      Icons.phone_callback_rounded,
+                      color: Color(0xFF064E3B),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "Today's Tasks • Call-Backs",
+                          style: TextStyle(
+                            color: Color(0xFF0F172A),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          '$totalCb scheduled call-back${totalCb == 1 ? '' : 's'} due — Tap to view details',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF064E3B),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF064E3B),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$totalCb Scheduled',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    color: Colors.white,
+                    size: 11,
+                  ),
+                ],
               ),
             ),
           ],

@@ -4,7 +4,8 @@ import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_touch_card.dart';
 import '../../widgets/umrah_app_bar.dart';
-import '../widgets/bookings_trend_chart.dart';
+
+typedef JsonMap = Map<String, dynamic>;
 
 class AgentAnalyticsScreen extends StatefulWidget {
   const AgentAnalyticsScreen({super.key});
@@ -16,14 +17,15 @@ class AgentAnalyticsScreen extends StatefulWidget {
 class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
   int _selectedDays = 30; // 1=Today, 7=7 Days, 30=30 Days, 0=All Time
   bool _isLoading = true;
+  bool _hasError = false;
 
-  Map<String, dynamic> _funnel = {};
-  Map<String, dynamic> _inventory = {};
+  JsonMap _funnel = {};
+  JsonMap _inventory = {};
   int? _avgResponseMins;
-  List<Map<String, dynamic>> _topDemandCities = [];
-  List<Map<String, dynamic>> _ownPackages = [];
+  List<JsonMap> _topDemandCities = [];
+  List<JsonMap> _ownPackages = [];
 
-  static const List<Map<String, dynamic>> _timeWindows = [
+  static const List<JsonMap> _timeWindows = [
     {'label': 'Today', 'days': 1},
     {'label': '7 Days', 'days': 7},
     {'label': '30 Days', 'days': 30},
@@ -33,46 +35,96 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
   @override
   void initState() {
     super.initState();
+    ApiService.agentCrmVersion.addListener(_onCrmChanged);
     _loadLiveAnalytics();
   }
 
+  @override
+  void dispose() {
+    ApiService.agentCrmVersion.removeListener(_onCrmChanged);
+    super.dispose();
+  }
+
+  void _onCrmChanged() {
+    if (mounted) _loadLiveAnalytics();
+  }
+
   Future<void> _loadLiveAnalytics() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _hasError = false;
+    });
+
     final results = await Future.wait([
+      ApiService.fetchAgentProfile(),
       ApiService.fetchAgentAnalytics(days: _selectedDays),
       ApiService.fetchAgentOwnPackages(),
     ]);
 
     if (!mounted) return;
-    final analyticsRes = results[0] as Map<String, dynamic>?;
-    final pkgs = results[1] as List<Map<String, dynamic>>;
+
+    final profile = results[0] as JsonMap?;
+    final analyticsRes = results[1] as JsonMap?;
+    final rawPkgs = results[2] as List<JsonMap>;
+
+    if (analyticsRes == null || analyticsRes['success'] != true) {
+      setState(() {
+        _hasError = true;
+        _funnel = {};
+        _inventory = {};
+        _avgResponseMins = null;
+        _topDemandCities = [];
+        _ownPackages = [];
+        _isLoading = false;
+      });
+      return;
+    }
+
+    final int currentAgentId =
+        int.tryParse('${profile?['agent_id'] ?? 0}') ?? 0;
+
+    // Strict ownership filter: keep ONLY packages created by this logged-in agent
+    final List<JsonMap> strictlyOwned = [];
+    for (final p in rawPkgs) {
+      final ownerId =
+          int.tryParse('${p['agent_id'] ?? p['agency_id'] ?? 0}') ?? 0;
+      if (currentAgentId <= 0 || ownerId == currentAgentId) {
+        strictlyOwned.add(p);
+      }
+    }
+
+    final List<JsonMap> cities = [];
+    if (analyticsRes['top_demand_cities'] is List) {
+      for (final c in (analyticsRes['top_demand_cities'] as List)) {
+        if (c is Map) cities.add(JsonMap.from(c));
+      }
+    }
 
     setState(() {
-      _funnel = Map<String, dynamic>.from(
-        (analyticsRes?['funnel'] as Map?) ?? {},
-      );
-      _inventory = Map<String, dynamic>.from(
-        (analyticsRes?['inventory'] as Map?) ?? {},
-      );
+      _funnel = analyticsRes['funnel'] is Map
+          ? JsonMap.from(analyticsRes['funnel'] as Map)
+          : {};
+      _inventory = analyticsRes['inventory'] is Map
+          ? JsonMap.from(analyticsRes['inventory'] as Map)
+          : {};
       _avgResponseMins =
-          int.tryParse('${analyticsRes?['avg_first_response_minutes'] ?? ''}');
-      _topDemandCities = List<Map<String, dynamic>>.from(
-        (analyticsRes?['top_demand_cities'] as List? ?? [])
-            .map((c) => Map<String, dynamic>.from(c)),
-      );
-      _ownPackages = pkgs;
+          int.tryParse('${analyticsRes['avg_first_response_minutes'] ?? ''}');
+      _topDemandCities = cities;
+      _ownPackages = strictlyOwned;
       _isLoading = false;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final onlineBookings = int.tryParse('${_funnel['online_bookings'] ?? 0}') ?? 0;
+    final onlineBookings =
+        int.tryParse('${_funnel['online_bookings'] ?? 0}') ?? 0;
     final referralBookings =
         int.tryParse('${_funnel['referral_bookings'] ?? 0}') ?? 0;
     final totalBookings = onlineBookings + referralBookings;
     final seatsSold = int.tryParse('${_funnel['seats_sold'] ?? 0}') ?? 0;
-    final closeRate = double.tryParse('${_funnel['close_rate_pct'] ?? 0}') ?? 0.0;
+    final closeRate =
+        double.tryParse('${_funnel['close_rate_pct'] ?? 0}') ?? 0.0;
     final occupancyPct =
         double.tryParse('${_inventory['occupancy_pct'] ?? 0}') ?? 0.0;
 
@@ -107,7 +159,6 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
                     children: [
                       _buildHeaderAndTimePills(),
                       const SizedBox(height: 16),
-
                       if (_isLoading)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 48),
@@ -117,86 +168,109 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
                             ),
                           ),
                         )
+                      else if (_hasError)
+                        _buildEmptyOrErrorCard(
+                          icon: Icons.wifi_off_rounded,
+                          title: 'Unable to Load Live Analytics',
+                          subtitle:
+                          'Pull down to retry connecting to the server. No fallback data is shown.',
+                        )
                       else ...[
-                        // 1. 4 Operational Metrics Grid (Status-Only, Zero Rupee Clutter)
-                        _buildLiveMetricsGrid(
-                          totalBookings: totalBookings,
-                          onlineBookings: onlineBookings,
-                          referralBookings: referralBookings,
-                          seatsSold: seatsSold,
-                          closeRate: closeRate,
-                          occupancyPct: occupancyPct,
-                        ),
-                        const SizedBox(height: 18),
-
-                        // 2. Live 6-Stage Package Conversion Funnel + Smart Diagnosis Tip
-                        _buildConversionFunnelCard(),
-                        const SizedBox(height: 20),
-
-                        // 3. Trend Chart
-                        const Text(
-                          'Analytics Spikes',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
+                          // 1. 4 Simple Live Metrics
+                          _buildLiveMetricsGrid(
+                            totalBookings: totalBookings,
+                            onlineBookings: onlineBookings,
+                            referralBookings: referralBookings,
+                            seatsSold: seatsSold,
+                            closeRate: closeRate,
+                            occupancyPct: occupancyPct,
                           ),
-                        ),
-                        const SizedBox(height: 12),
-                        const BookingsTrendChart(),
-                        const SizedBox(height: 20),
+                          const SizedBox(height: 18),
 
-                        // 4. Top Demand Cities (if enquiries exist)
-                        if (_topDemandCities.isNotEmpty) ...[
-                          _buildTopDemandCitiesCard(),
+                          // 2. Simple Live Conversion Funnel
+                          _buildConversionFunnelCard(),
                           const SizedBox(height: 20),
+
+                          // 3. Top Pilgrim Enquiry Cities (only if real enquiries exist)
+                          if (_topDemandCities.isNotEmpty) ...[
+                            _buildTopDemandCitiesCard(),
+                            const SizedBox(height: 20),
+                          ],
+
+                          // 4. Live Group Departures & Seat Fill (own packages only)
+                          const Text(
+                            'Live Group Departures & Seat Fill',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Real-time adult seat allocations across your packages',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 11,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          if (_ownPackages.isEmpty)
+                            _buildEmptyOrErrorCard(
+                              icon: Icons.inventory_2_outlined,
+                              title: 'No Packages Created Yet',
+                              subtitle:
+                              'Create your first Umrah package from the Dashboard to track live views, enquiries, and seat occupancy here.',
+                            )
+                          else
+                            ..._ownPackages
+                                .map((pkg) => _buildLiveOccupancyCard(pkg)),
                         ],
-
-                        // 5. Live Departure Groups & Seat Fill Occupancy
-                        const Text(
-                          'Live Group Departures & Seat Fill',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Real-time adult seat allocations across your packages',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 11,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        if (_ownPackages.isEmpty)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: AppColors.borderLight),
-                            ),
-                            child: const Text(
-                              'No packages published yet. Create your first Umrah package from the Dashboard to track seat occupancy here.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 12,
-                              ),
-                            ),
-                          )
-                        else
-                          ..._ownPackages.map((pkg) => _buildLiveOccupancyCard(pkg)),
-                      ],
                       const SizedBox(height: 85),
                     ],
                   ),
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyOrErrorCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.borderLight),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 34, color: AppColors.primary),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.4,
             ),
           ),
         ],
@@ -228,7 +302,7 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Conversion Funnel & Seat Insights',
+                      'Live Conversion & Seat Insights',
                       style: TextStyle(
                         color: AppColors.textPrimary,
                         fontSize: 15,
@@ -239,7 +313,7 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
                     Text(
                       _avgResponseMins != null
                           ? 'Avg First Enquiry Response: $_avgResponseMins mins'
-                          : 'Real-time Views → Wishlists → Enquiries → Bookings',
+                          : 'Real-time data from your enquiries, leads & bookings',
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 11,
@@ -280,7 +354,8 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
                     child: Text(
                       w['label'] as String,
                       style: TextStyle(
-                        color: isSelected ? Colors.white : AppColors.textPrimary,
+                        color:
+                        isSelected ? Colors.white : AppColors.textPrimary,
                         fontSize: 11.5,
                         fontWeight: FontWeight.bold,
                       ),
@@ -310,7 +385,7 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
             Expanded(
               child: _buildMetricBox(
                 title: 'Confirmed Bookings',
-                value: '$totalBookings Bookings',
+                value: '$totalBookings',
                 subtext: '$onlineBookings Online • $referralBookings Ref',
                 icon: HugeIcons.strokeRoundedTicket01,
                 bgColor: const Color(0xFFEFF6FF),
@@ -322,7 +397,7 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
             Expanded(
               child: _buildMetricBox(
                 title: 'Pilgrim Seats Sold',
-                value: '$seatsSold Seats',
+                value: '$seatsSold',
                 subtext: '${occupancyPct.toStringAsFixed(0)}% Seat Fill',
                 icon: HugeIcons.strokeRoundedUserGroup,
                 bgColor: const Color(0xFFE3F5EC),
@@ -365,16 +440,17 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
   }
 
   Widget _buildConversionFunnelCard() {
-    final impressions = int.tryParse('${_funnel['impressions'] ?? 0}') ?? 0;
     final views = int.tryParse('${_funnel['views'] ?? 0}') ?? 0;
     final wishlists = int.tryParse('${_funnel['wishlists'] ?? 0}') ?? 0;
     final enquiries = int.tryParse('${_funnel['enquiries'] ?? 0}') ?? 0;
     final leads = int.tryParse('${_funnel['leads'] ?? 0}') ?? 0;
     final bookings = (int.tryParse('${_funnel['online_bookings'] ?? 0}') ?? 0) +
         (int.tryParse('${_funnel['referral_bookings'] ?? 0}') ?? 0);
-    final smartTip = (_funnel['smart_tip'] ?? '').toString();
+    final smartTip = (_funnel['smart_tip'] ?? '').toString().trim();
 
-    final denom = views > 0 ? views : (impressions > 0 ? impressions : 1);
+    final int maxStage = [views, wishlists, enquiries, leads, bookings]
+        .fold<int>(0, (prev, el) => el > prev ? el : prev);
+    final int denom = maxStage > 0 ? maxStage : 1;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -386,37 +462,49 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Pilgrim Conversion Funnel',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                '$impressions Feed Impressions',
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+          const Text(
+            'Pilgrim Conversion Funnel',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 15.5,
+              fontWeight: FontWeight.bold,
+            ),
           ),
           const SizedBox(height: 14),
-          _buildFunnelBar('1. Package Detail Views', views, 1.0, const Color(0xFF0284C7)),
+          _buildFunnelBar(
+            '1. Package Views',
+            views,
+            maxStage > 0 ? (views / denom).clamp(0.0, 1.0) : 0.0,
+            const Color(0xFF0284C7),
+          ),
           const SizedBox(height: 10),
-          _buildFunnelBar('2. Wishlist Saves', wishlists, (wishlists / denom).clamp(0.0, 1.0), const Color(0xFF7C3AED)),
+          _buildFunnelBar(
+            '2. Wishlist Saves',
+            wishlists,
+            maxStage > 0 ? (wishlists / denom).clamp(0.0, 1.0) : 0.0,
+            const Color(0xFF7C3AED),
+          ),
           const SizedBox(height: 10),
-          _buildFunnelBar('3. Pilgrim Enquiries', enquiries, (enquiries / denom).clamp(0.0, 1.0), const Color(0xFFD97706)),
+          _buildFunnelBar(
+            '3. Enquiries',
+            enquiries,
+            maxStage > 0 ? (enquiries / denom).clamp(0.0, 1.0) : 0.0,
+            const Color(0xFFD97706),
+          ),
           const SizedBox(height: 10),
-          _buildFunnelBar('4. Qualified Leads', leads, (leads / denom).clamp(0.0, 1.0), const Color(0xFF0D9488)),
+          _buildFunnelBar(
+            '4. Qualified Leads',
+            leads,
+            maxStage > 0 ? (leads / denom).clamp(0.0, 1.0) : 0.0,
+            const Color(0xFF0D9488),
+          ),
           const SizedBox(height: 10),
-          _buildFunnelBar('5. Confirmed Bookings', bookings, (bookings / denom).clamp(0.0, 1.0), const Color(0xFF16A34A)),
+          _buildFunnelBar(
+            '5. Confirmed Bookings',
+            bookings,
+            maxStage > 0 ? (bookings / denom).clamp(0.0, 1.0) : 0.0,
+            const Color(0xFF16A34A),
+          ),
           if (smartTip.isNotEmpty) ...[
             const SizedBox(height: 14),
             Container(
@@ -626,7 +714,7 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
     );
   }
 
-  Widget _buildLiveOccupancyCard(Map<String, dynamic> pkg) {
+  Widget _buildLiveOccupancyCard(JsonMap pkg) {
     final totalSeats = int.tryParse('${pkg['total_seats'] ?? 40}') ?? 40;
     final availSeats = int.tryParse('${pkg['available_seats'] ?? 0}') ?? 0;
     final bookedSeats = (totalSeats - availSeats).clamp(0, totalSeats);
@@ -635,9 +723,12 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
     final isFull = availSeats <= 0 || pkg['status'] == 'SoldOut';
 
     final title = (pkg['pkg_name'] ?? pkg['title'] ?? 'Umrah Package').toString();
-    final city = (pkg['dept_city'] ?? pkg['departure_city'] ?? 'India').toString();
+    final city =
+    (pkg['dept_city'] ?? pkg['departure_city'] ?? 'India').toString();
     final deptDate = (pkg['dept_date'] ?? '').toString();
     final status = (pkg['status'] ?? 'Published').toString();
+    final views = pkg['views_count'] ?? pkg['total_views'] ?? 0;
+    final enquiries = pkg['enquiry_count'] ?? pkg['total_enquiries'] ?? 0;
 
     return AnimatedTouchCard(
       onTap: () {},
@@ -706,7 +797,7 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'From $city • Departs $deptDate • ${pkg['total_views'] ?? 0} Views • ${pkg['total_enquiries'] ?? 0} Enq',
+                      'From $city • Departs $deptDate • $views Views • $enquiries Enq',
                       style: const TextStyle(
                         color: Color(0xFF64756A),
                         fontSize: 11.5,

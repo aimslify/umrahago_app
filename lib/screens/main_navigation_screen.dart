@@ -26,7 +26,7 @@ import '../widgets/crescent_mosque_logo.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
-Future _reverseGeocodeLatLng(
+Future<JsonMap> _reverseGeocodeLatLng(
     double lat,
     double lng,
     ) async {
@@ -40,7 +40,7 @@ Future _reverseGeocodeLatLng(
       final rawCity = (data['city'] ?? data['locality'] ?? '').toString().trim();
       final rawState =
       (data['principalSubdivision'] ?? '').toString().trim();
-      return {
+      return <String, dynamic>{
         'city': rawCity.isNotEmpty
             ? LocationUtils.normalizeCityName(rawCity)
             : '',
@@ -48,7 +48,7 @@ Future _reverseGeocodeLatLng(
       };
     }
   } catch (_) {}
-  return {'city': '', 'state': ''};
+  return <String, dynamic>{'city': '', 'state': ''};
 }
 
 class MainNavigationScreen extends StatefulWidget {
@@ -91,6 +91,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   JsonMap? _currentUserData;
   bool _isEditingRejectedKyc = false;
   bool _isRefreshingAgentGate = false;
+  bool _isSyncingAuthEvent = false;
   final LocalAuthentication _localAuth = LocalAuthentication();
 
   @override
@@ -98,11 +99,78 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     super.initState();
     _currentRole = widget.initialRole;
     _currentUserData = widget.userData;
+    ApiService.authStateVersion.addListener(_handleGlobalAuthStateChanged);
     _restoreExistingSession();
+  }
+
+  @override
+  void dispose() {
+    ApiService.authStateVersion.removeListener(_handleGlobalAuthStateChanged);
+    super.dispose();
   }
 
   bool get _isGuestPilgrim =>
       _currentUserData == null || _currentUserData?['is_guest'] == true;
+
+  /// Reacts automatically whenever login or logout happens on Profile, Package Details, Wishlist, or Bookings!
+  Future<void> _handleGlobalAuthStateChanged() async {
+    if (!mounted || _isSyncingAuthEvent) return;
+    if (_currentRole != UserRole.pilgrimUser) return;
+
+    _isSyncingAuthEvent = true;
+    try {
+      final hasPilgrimJwt = await ApiService.isLoggedIn(role: 'pilgrim');
+      if (!mounted) return;
+
+      if (!hasPilgrimJwt) {
+        if (!_isGuestPilgrim) {
+          setState(() {
+            _currentUserData = <String, dynamic>{'is_guest': true};
+          });
+        }
+        return;
+      }
+
+      // Immediately flip out of guest state so tab taps are never blocked while profile loads
+      if (_isGuestPilgrim) {
+        setState(() {
+          _currentUserData = <String, dynamic>{
+            ...?_currentUserData,
+            'is_guest': false,
+            'is_verified': true,
+          };
+        });
+      }
+
+      final freshProfile = await ApiService.fetchPilgrimProfileOnly();
+      if (freshProfile != null && mounted && _currentRole == UserRole.pilgrimUser) {
+        setState(() {
+          _currentUserData = <String, dynamic>{
+            ...freshProfile,
+            'is_guest': false,
+            'is_verified': true,
+          };
+        });
+      }
+    } finally {
+      _isSyncingAuthEvent = false;
+    }
+  }
+
+  void _applyPilgrimAuthFromChild(JsonMap? updatedUser) {
+    if (!mounted || _currentRole != UserRole.pilgrimUser) return;
+    setState(() {
+      if (updatedUser == null || updatedUser['is_guest'] == true) {
+        _currentUserData = <String, dynamic>{'is_guest': true};
+      } else {
+        _currentUserData = <String, dynamic>{
+          ...updatedUser,
+          'is_guest': false,
+          'is_verified': true,
+        };
+      }
+    });
+  }
 
   Future<void> _restoreExistingSession() async {
     final targetRole =
@@ -113,11 +181,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     ApiService.activeRole = targetRole;
     final profile = targetRole == 'agent'
         ? await ApiService.fetchAgentProfile()
-        : await ApiService.fetchUserProfile();
+        : await ApiService.fetchPilgrimProfileOnly();
 
     if (profile != null && mounted) {
       setState(() {
-        _currentUserData = {
+        _currentUserData = <String, dynamic>{
           ...profile,
           'is_guest': false,
           'is_verified': true,
@@ -139,7 +207,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     setState(() {
       _isRefreshingAgentGate = false;
       if (freshAgency != null) {
-        _currentUserData = {...freshAgency, 'is_guest': false};
+        _currentUserData = <String, dynamic>{...freshAgency, 'is_guest': false};
       }
     });
 
@@ -195,11 +263,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
       if (hasEmptyCity) {
         final geo = await _reverseGeocodeLatLng(pos.latitude, pos.longitude);
-        if ((geo['city'] ?? '').isNotEmpty) detectedCity = geo['city'];
-        if ((geo['state'] ?? '').isNotEmpty) detectedState = geo['state'];
+        final gCity = (geo['city'] ?? '').toString();
+        final gState = (geo['state'] ?? '').toString();
+        if (gCity.isNotEmpty) detectedCity = gCity;
+        if (gState.isNotEmpty) detectedState = gState;
       }
 
-      await ApiService.updateUserProfile({
+      await ApiService.updateUserProfile(<String, dynamic>{
         'full_name': (currentProfile['full_name'] ?? 'Pilgrim').toString(),
         if (currentProfile['email'] != null) 'email': currentProfile['email'],
         if (hasEmptyCity && detectedCity != null && detectedCity.isNotEmpty)
@@ -212,7 +282,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
       if (mounted) {
         setState(() {
-          _currentUserData = {
+          _currentUserData = <String, dynamic>{
             ...?_currentUserData,
             'latitude': pos!.latitude,
             'longitude': pos.longitude,
@@ -228,17 +298,38 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     } catch (_) {}
   }
 
-  void _handleTabTap(int targetIndex, bool isAgent) {
+  Future<void> _handleTabTap(int targetIndex, bool isAgent) async {
     if (isAgent) {
       setState(() => _currentIndex = targetIndex);
       return;
     }
 
-    if (targetIndex == 1 && _isGuestPilgrim) {
-      _showStartupLoginModal(onSuccessTab: 1);
-    } else {
-      setState(() => _currentIndex = targetIndex);
+    if (targetIndex == 1) {
+      // Check BOTH memory state AND live saved Pilgrim token so logging in from Profile NEVER prompts twice!
+      final hasSavedPilgrimToken =
+      await ApiService.isLoggedIn(role: 'pilgrim');
+      if (!mounted) return;
+
+      if (_isGuestPilgrim && !hasSavedPilgrimToken) {
+        await _showStartupLoginModal(onSuccessTab: 1);
+        return;
+      }
+
+      if (_isGuestPilgrim && hasSavedPilgrimToken) {
+        setState(() {
+          _currentUserData = <String, dynamic>{
+            ...?_currentUserData,
+            'is_guest': false,
+            'is_verified': true,
+          };
+          _currentIndex = 1;
+        });
+        _handleGlobalAuthStateChanged();
+        return;
+      }
     }
+
+    setState(() => _currentIndex = targetIndex);
   }
 
   Future<void> _switchUserRole(UserRole newRole) async {
@@ -264,14 +355,20 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             _currentRole = UserRole.travelAgent;
             _currentIndex = 0;
             _isEditingRejectedKyc = false;
-            _currentUserData = {...freshObj, 'is_guest': false};
+            _currentUserData = <String, dynamic>{
+              ...freshObj,
+              'is_guest': false,
+            };
           });
         } else {
           setState(() {
             _currentRole = UserRole.travelAgent;
             _currentIndex = 0;
             _isEditingRejectedKyc = false;
-            _currentUserData = {...agencyProfile, 'is_guest': false};
+            _currentUserData = <String, dynamic>{
+              ...agencyProfile,
+              'is_guest': false,
+            };
           });
         }
       } else {
@@ -289,7 +386,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           _currentRole = UserRole.travelAgent;
           _currentIndex = 0;
           _isEditingRejectedKyc = false;
-          _currentUserData = {
+          _currentUserData = <String, dynamic>{
             ...agencyObj,
             ...?fullAgency,
             'is_guest': false,
@@ -299,7 +396,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     } else {
       ApiService.activeRole = 'pilgrim';
       final pilgrimProfile = await ApiService.isLoggedIn(role: 'pilgrim')
-          ? await ApiService.fetchUserProfile()
+          ? await ApiService.fetchPilgrimProfileOnly()
           : null;
       if (!mounted) return;
       setState(() {
@@ -307,7 +404,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _currentIndex = 0;
         _isEditingRejectedKyc = false;
         _currentUserData = pilgrimProfile != null
-            ? {...pilgrimProfile, 'is_guest': false}
+            ? <String, dynamic>{...pilgrimProfile, 'is_guest': false}
             : null;
       });
     }
@@ -315,6 +412,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   Future<bool> _verifyAgentBiometrics() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final bioPrefEnabled =
+          prefs.getBool('agent_biometric_lock_enabled') ?? true;
+      if (!bioPrefEnabled) return true;
+
       final canCheck = await _localAuth.canCheckBiometrics ||
           await _localAuth.isDeviceSupported();
       if (!canCheck) return true;
@@ -327,9 +429,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   List<Widget> _getPilgrimPages() {
-    return [
+    return <Widget>[
       HomeScreen(
         userData: _currentUserData,
+        isGuest: _isGuestPilgrim,
       ),
       BookingsScreen(
         isGuest: _isGuestPilgrim,
@@ -343,12 +446,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onViewAllBookingsTap: () => _handleTabTap(1, false),
         currentRole: _currentRole,
         onSwitchRole: _switchUserRole,
+        onAuthChanged: _applyPilgrimAuthFromChild,
       ),
     ];
   }
 
   List<Widget> _getAgentPages() {
-    return [
+    return <Widget>[
       AgentDashboardScreen(
         userData: _currentUserData,
         onSwitchToPilgrimMode: () => _switchUserRole(UserRole.pilgrimUser),
@@ -381,7 +485,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           onKycSubmitted: (submittedAgency) {
             setState(() {
               _isEditingRejectedKyc = false;
-              _currentUserData = {
+              _currentUserData = <String, dynamic>{
                 ...?_currentUserData,
                 ...submittedAgency,
                 'verification_status':
@@ -557,7 +661,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   List<JsonMap> _getPilgrimNavItems() {
-    return const [
+    return const <JsonMap>[
       {'label': 'Home', 'icon': HugeIcons.strokeRoundedHome01},
       {'label': 'Bookings', 'icon': HugeIcons.strokeRoundedTicket01},
       {'label': 'Wishlist', 'icon': HugeIcons.strokeRoundedFavourite},
@@ -566,7 +670,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   List<JsonMap> _getAgentNavItems() {
-    return const [
+    return const <JsonMap>[
       {'label': 'Dashboard', 'icon': HugeIcons.strokeRoundedHome01},
       {'label': 'Packages', 'icon': HugeIcons.strokeRoundedLuggage01},
       {'label': 'Analytics', 'icon': HugeIcons.strokeRoundedAnalyticsUp},
@@ -591,7 +695,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
             decoration: const BoxDecoration(
               gradient: LinearGradient(
-                colors: [AppColors.primary, AppColors.secondary],
+                colors: <Color>[AppColors.primary, AppColors.secondary],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -814,7 +918,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
     if (userObj != null && mounted) {
       setState(() {
-        _currentUserData = {...userObj, 'is_guest': false};
+        _currentUserData = <String, dynamic>{...userObj, 'is_guest': false};
         if (onSuccessTab != null) {
           _currentIndex = onSuccessTab;
         }
@@ -848,7 +952,8 @@ class _StartupLoginModalContent extends StatefulWidget {
 
 class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
   static const int _otpLength = 6;
-  static final Map<String, DateTime> _cooldownExpiryByMobile = {};
+  static final Map<String, DateTime> _cooldownExpiryByMobile =
+  <String, DateTime>{};
 
   final _formKey = GlobalKey<FormState>();
   final _fullNameController = TextEditingController();
@@ -866,7 +971,6 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
   String? _detectedCity;
   String? _detectedState;
 
-  // 6-Digit OTP Controllers & FocusNodes
   late final List<TextEditingController> _otpControllers =
   List.generate(_otpLength, (_) => TextEditingController());
   late final List<FocusNode> _otpFocusNodes =
@@ -987,12 +1091,14 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
 
       final geo = await _reverseGeocodeLatLng(pos.latitude, pos.longitude);
       if (mounted) {
+        final gCity = (geo['city'] ?? '').toString();
+        final gState = (geo['state'] ?? '').toString();
         setState(() {
-          if ((geo['city'] ?? '').isNotEmpty) {
-            _detectedCity = geo['city'];
+          if (gCity.isNotEmpty) {
+            _detectedCity = gCity;
           }
-          if ((geo['state'] ?? '').isNotEmpty) {
-            _detectedState = geo['state'];
+          if (gState.isNotEmpty) {
+            _detectedState = gState;
           }
         });
       }
@@ -1028,7 +1134,7 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
         SnackBar(
           backgroundColor: const Color(0xFFB45309),
           content: Text(
-            'Please wait ${waitForThisNumber}s before resending OTP to +91 $mobile.',
+            'Please wait ${waitForThisNumber}s before resending OTP to +91$mobile.',
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
         ),
@@ -1084,13 +1190,22 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
         if (mounted) FocusScope.of(context).requestFocus(_otpFocusNodes[0]);
       });
 
+      String snackMessage = (res['message'] ?? '').toString();
+      if (snackMessage.contains('4-digit')) {
+        snackMessage = snackMessage.replaceAll('4-digit', '6-digit');
+      } else if (snackMessage.contains('4 digit')) {
+        snackMessage = snackMessage.replaceAll('4 digit', '6 digit');
+      }
+      if (snackMessage.isEmpty) {
+        snackMessage = '6-digit OTP sent via SMS to +91$mobile';
+      }
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF064E3B),
           duration: const Duration(seconds: 3),
           content: Text(
-            (res['message'] ?? '6-digit OTP sent via SMS to +91 $mobile')
-                .toString(),
+            snackMessage,
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
         ),
@@ -1150,8 +1265,8 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
       _cooldownExpiryByMobile.remove(_cooldownKeyFor(mobile));
       await _rememberVerifiedMobile(mobile);
       final payload = widget.isAgentLogin
-          ? JsonMap.from((res['agency'] as Map?) ?? {})
-          : JsonMap.from((res['user'] as Map?) ?? {});
+          ? JsonMap.from((res['agency'] as Map?) ?? const <String, dynamic>{})
+          : JsonMap.from((res['user'] as Map?) ?? const <String, dynamic>{});
       payload['is_verified'] = true;
       payload['is_guest'] = false;
       widget.onLoginSuccess(payload);
@@ -1170,7 +1285,6 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
     }
   }
 
-  /// Spreads pasted / SMS-autofilled 6-digit codes OR advances single digits cleanly
   void _handleOtpChanged(int index, String rawVal) {
     final digits = rawVal.replaceAll(RegExp(r'\D'), '');
 
@@ -1226,8 +1340,9 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
               focusNode: _otpFocusNodes[index],
               keyboardType: TextInputType.number,
               textAlign: TextAlign.center,
-              autofillHints: index == 0 ? const [AutofillHints.oneTimeCode] : null,
-              inputFormatters: [
+              autofillHints:
+              index == 0 ? const <String>[AutofillHints.oneTimeCode] : null,
+              inputFormatters: <TextInputFormatter>[
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(index == 0 ? _otpLength : 1),
               ],
@@ -1276,7 +1391,7 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
         : 'Quick Mobile Sign In'));
 
     final subtitleLabel = _isOtpStep
-        ? 'Enter the 6-digit OTP sent via SMS to +91 ${_mobileController.text}'
+        ? 'Enter the 6-digit OTP sent via SMS to +91${_mobileController.text}'
         : (_needsFullName
         ? 'New number detected! Enter your name to receive SMS OTP'
         : (widget.isAgentLogin
@@ -1539,8 +1654,8 @@ class __StartupLoginModalContentState extends State<_StartupLoginModalContent> {
               ] else ...[
                 AutofillGroup(
                   child: Row(
-                    children:
-                    List.generate(_otpLength, (idx) => _buildOtpDigitBox(idx)),
+                    children: List.generate(
+                        _otpLength, (idx) => _buildOtpDigitBox(idx)),
                   ),
                 ),
                 const SizedBox(height: 12),

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
+import '../widgets/crescent_mosque_logo.dart';
 
 class FaqScreen extends StatefulWidget {
   final bool isAgentMode;
@@ -229,51 +229,39 @@ class _FaqScreenState extends State<FaqScreen> {
     final faqsList = widget.isAgentMode ? _agentFaqs : _pilgrimFaqs;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: const Color(0xFFFAF7F2),
       appBar: AppBar(
-        flexibleSpace: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Color(0xFF064E3B), Color(0xFF047857)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-        ),
+        backgroundColor: const Color(0xFFFAF7F2),
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
           icon: Container(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.20),
+              color: Colors.white,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFD4AF37), width: 1.0),
+              border: Border.all(color: const Color(0xFFE8DCCB)),
             ),
-            child:
-                const Icon(Icons.arrow_back, color: Color(0xFFD4AF37), size: 18),
+            child: const Icon(
+              Icons.arrow_back_rounded,
+              color: Color(0xFF064E3B),
+              size: 19,
+            ),
           ),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Column(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
+            const CrescentMosqueLogo(size: 28),
+            const SizedBox(width: 8),
             Text(
               widget.isAgentMode
-                  ? 'Travel Partner FAQs & Guidelines'
-                  : 'Pilgrim Frequently Asked Questions',
+                  ? 'Agent FAQs & Guidelines'
+                  : 'FAQs & Guidelines',
               style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15.5,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              widget.isAgentMode
-                  ? 'Package Creation, Passport Scan & Bookings'
-                  : 'Package Discovery, Inclusions & Travel Help',
-              style: const TextStyle(
-                color: Color(0xFFD4AF37),
-                fontSize: 11,
+                color: Color(0xFF064E3B),
+                fontSize: 16.5,
                 fontWeight: FontWeight.bold,
               ),
             ),

@@ -1,8 +1,9 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../theme/app_theme.dart';
+import '../../screens/main_navigation_screen.dart';
 import '../../services/api_service.dart';
-import '../../widgets/login_prompt_sheet.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/package_comparison_ai_sheet.dart';
 import 'bookings_screen.dart';
 
@@ -38,6 +39,17 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     if (rawAj is Map) {
       _activeJourney = JsonMap.from(rawAj);
     }
+    ApiService.authStateVersion.addListener(_onGlobalAuthChanged);
+    _loadFullDetail();
+  }
+
+  @override
+  void dispose() {
+    ApiService.authStateVersion.removeListener(_onGlobalAuthChanged);
+    super.dispose();
+  }
+
+  void _onGlobalAuthChanged() {
     _loadFullDetail();
   }
 
@@ -51,10 +63,41 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     return int.tryParse(rawId.toString());
   }
 
+  /// Ensures Pilgrim is signed in via Quick OTP Dialog (NOT Agent Login!)
+  Future<bool> _ensurePilgrimSignedInViaQuickOtp(BuildContext ctx) async {
+    final alreadyLoggedIn = await ApiService.isLoggedIn(role: 'pilgrim');
+    if (alreadyLoggedIn) {
+      final profile =
+          _cachedPilgrimProfile ?? await ApiService.fetchPilgrimProfileOnly();
+      if (profile != null) {
+        _cachedPilgrimProfile = JsonMap.from(profile);
+        return true;
+      }
+    }
+
+    if (!ctx.mounted) return false;
+
+    final userObj = await MainNavigationScreen.showQuickOtpDialog(
+      ctx,
+      isAgentLogin: false,
+    );
+
+    if (userObj == null || !mounted) return false;
+
+    final freshProfile = await ApiService.fetchPilgrimProfileOnly();
+    if (freshProfile != null && mounted) {
+      setState(() {
+        _cachedPilgrimProfile = JsonMap.from(freshProfile);
+      });
+    }
+    await _loadFullDetail();
+    return await ApiService.isLoggedIn(role: 'pilgrim');
+  }
+
   Future<void> _loadFullDetail() async {
     final intId = _resolvePackageId(widget.packageItem);
     final localWishIds = await ApiService.getLocalWishlistIds();
-    final profile = await ApiService.fetchUserProfile();
+    final profile = await ApiService.fetchPilgrimProfileOnly();
 
     JsonMap? detail;
     if (intId != null && intId > 0) {
@@ -68,6 +111,8 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     setState(() {
       if (profile != null) {
         _cachedPilgrimProfile = JsonMap.from(profile);
+      } else {
+        _cachedPilgrimProfile = null;
       }
       if (detail != null) {
         _liveDetailMap = detail;
@@ -118,6 +163,31 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     return 'Upcoming Batch';
   }
 
+  String _calculateDaysRemaining(String? rawDate) {
+    if (rawDate == null ||
+        rawDate.trim().isEmpty ||
+        rawDate.trim().toLowerCase() == 'null') {
+      return '';
+    }
+    try {
+      final clean = rawDate.trim();
+      final parsed = DateTime.parse(
+        clean.length >= 10 ? clean.substring(0, 10) : clean,
+      );
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final depDay = DateTime(parsed.year, parsed.month, parsed.day);
+      final diff = depDay.difference(today).inDays;
+
+      if (diff > 1) return 'Departs in $diff Days';
+      if (diff == 1) return 'Departs Tomorrow';
+      if (diff == 0) return 'Departs Today';
+      return 'Departed';
+    } catch (_) {
+      return '';
+    }
+  }
+
   final List<JsonMap> _fallbackPackagesList = const <JsonMap>[
     {
       'title': 'Economy Umrah Package',
@@ -160,21 +230,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     },
   ];
 
-  String _bottomButtonLabel() {
-    if (_activeJourney == null) {
-      return 'Request Enquiry & Booking';
-    }
-    final stage = (_activeJourney?['stage'] ?? 'ENQUIRY').toString();
-    final code = (_activeJourney?['ticket_code'] ?? '').toString();
-    if (stage == 'BOOKING') {
-      return 'Booking Confirmed ($code) • View Ticket';
-    }
-    if (stage == 'LEAD') {
-      return 'Lead In Progress ($code) • Track Journey';
-    }
-    return 'Enquiry Active ($code) • View Status';
-  }
-
   IconData _bottomButtonIcon() {
     if (_activeJourney == null) {
       return Icons.assignment_turned_in_rounded;
@@ -202,7 +257,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
     ).then((_) => _loadFullDetail());
   }
 
-  /// Shown when an active thread (ENQUIRY / LEAD / BOOKING) already exists on this package!
   void _showActivePipelineLockSheet(
       BuildContext parentContext,
       JsonMap item,
@@ -351,7 +405,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   ),
                 ),
               ),
-              // ONLY allow updating notes/seats while still in Stage 1 (ENQUIRY)
               if (stage == 'ENQUIRY') ...[
                 const SizedBox(height: 8),
                 SizedBox(
@@ -393,20 +446,9 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       JsonMap item,
       String formattedPrice,
       ) async {
-    final hasPilgrimJwt = await ApiService.isLoggedIn(role: 'pilgrim');
-    if (!parentContext.mounted) return;
+    final signedIn = await _ensurePilgrimSignedInViaQuickOtp(parentContext);
+    if (!signedIn || !parentContext.mounted) return;
 
-    if (widget.isGuest || !hasPilgrimJwt) {
-      LoginPromptSheet.show(
-        parentContext,
-        title: 'Log In to Request Enquiry',
-        message:
-        'Please log in or create a pilgrim account with OTP to submit package enquiries and track updates.',
-      );
-      return;
-    }
-
-    // Re-sync detail once logged in so `_activeJourney` is 100% fresh
     await _loadFullDetail();
     if (!parentContext.mounted) return;
 
@@ -437,6 +479,25 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         item['agencyName'] ??
         (item['agency'] is Map ? item['agency']['agency_name'] : null) ??
         'Verified Partner')
+        .toString();
+    final String? agencyLogoUrl = (item['agency_logo_url'] ??
+        item['agency_logo'] ??
+        item['logo_url'] ??
+        item['logo'] ??
+        (item['agency'] is Map
+            ? (item['agency']['agency_logo_url'] ??
+            item['agency']['agency_logo'] ??
+            item['agency']['logo_url'] ??
+            item['agency']['logo'])
+            : null))
+        ?.toString();
+
+    final String agencyCity = (item['agency_city'] ??
+        item['dept_city'] ??
+        item['departure_city'] ??
+        item['departureCity'] ??
+        (item['agency'] is Map ? item['agency']['city'] : null) ??
+        '')
         .toString();
 
     final String durationDays = (item['trip_duration'] ??
@@ -474,6 +535,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         ? DateTime.tryParse(rawDepIso.substring(0, 10))
         : null;
     final String depDate = _formatReadableDate(rawDepIso);
+    final String departsText = _calculateDaysRemaining(rawDepIso);
     final String retDate = _formatReadableDate(
       (item['return_date'] ?? item['returnDate'])?.toString(),
       fallbackDate: parsedDep?.add(Duration(days: totalDays)),
@@ -555,15 +617,16 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
+          // Static AppBar Title: "Package Details"
           SliverAppBar(
             pinned: true,
             backgroundColor: AppColors.background,
             surfaceTintColor: Colors.transparent,
             scrolledUnderElevation: 0,
             elevation: 0,
-            title: Text(
-              title,
-              style: const TextStyle(
+            title: const Text(
+              'Package Details',
+              style: TextStyle(
                 color: Color(0xFF064E3B),
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
@@ -607,17 +670,10 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                   size: 20,
                 ),
                 onPressed: () async {
-                  final loggedIn = await ApiService.isLoggedIn(role: 'pilgrim');
-                  if (!context.mounted) return;
-                  if (widget.isGuest || !loggedIn) {
-                    LoginPromptSheet.show(
-                      context,
-                      title: 'Save Package to Wishlist',
-                      message:
-                      'Log in or register your pilgrim account to save your favorite Umrah packages.',
-                    );
-                    return;
-                  }
+                  final signedIn =
+                  await _ensurePilgrimSignedInViaQuickOtp(context);
+                  if (!signedIn || !mounted) return;
+
                   final pkgId = _resolvePackageId(item);
                   if (pkgId != null && pkgId > 0) {
                     final nowSaved = await ApiService.toggleWishlist(pkgId);
@@ -632,7 +688,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ],
           ),
 
-          // 1. Header Info
+          // Dynamic Full Package Title & Verified Agency Name
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(
@@ -651,33 +707,92 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          'by $agencyName',
-                          style: const TextStyle(
-                            color: Color(0xFF334155),
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+                  ValueListenableBuilder<int>(
+                    valueListenable: ApiService.agencyLogoVersion,
+                    builder: (_, version, __) {
+                      final rawLogo = (agencyLogoUrl ?? '').trim();
+                      final hasLogo = rawLogo.isNotEmpty &&
+                          !rawLogo.startsWith('VERIFIED_PURGED');
+                      final resolved =
+                      hasLogo ? ApiService.getImageUrl(rawLogo) : '';
+                      final bustedUrl = resolved.isNotEmpty
+                          ? (resolved.contains('?')
+                          ? '$resolved&v=$version'
+                          : '$resolved?v=$version')
+                          : '';
+                      return Row(
+                        children: [
+                          if (bustedUrl.isNotEmpty) ...[
+                            Container(
+                              width: 22,
+                              height: 22,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                    color: const Color(0xFF2563EB), width: 1.2),
+                              ),
+                              child: ClipOval(
+                                child: Image.network(
+                                  bustedUrl,
+                                  key: ValueKey('hdr_logo_$bustedUrl'),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.home_work_rounded,
+                                    color: Color(0xFF064E3B),
+                                    size: 13,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Flexible(
+                            child: Text(
+                              'by $agencyName',
+                              style: const TextStyle(
+                                color: Color(0xFF334155),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          overflow: TextOverflow.ellipsis,
+                          const SizedBox(width: 5),
+                          const Icon(
+                            Icons.verified_rounded,
+                            color: Color(0xFF2563EB),
+                            size: 16,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  if (departsText.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFE4E6),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Text(
+                        '🚀 $departsText',
+                        style: const TextStyle(
+                          color: Color(0xFF881337),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const SizedBox(width: 5),
-                      const Icon(
-                        Icons.verified_rounded,
-                        color: Color(0xFF2563EB),
-                        size: 16,
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
 
-          // 2. DURATION & DATES CARD
           SliverToBoxAdapter(
             child: Padding(
               padding:
@@ -982,7 +1097,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ),
           ),
 
-          // 3. SINGLE ROW: PRICE & SEATS LEFT
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(
@@ -1049,7 +1163,6 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ),
           ),
 
-          // 4. HOTELS, INCLUSIONS, ZIYARAT & AI COMPARE
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.all(16.0),
@@ -1471,6 +1584,15 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                     ],
                   ),
 
+                  const SizedBox(height: 20),
+
+                  // Liquid Glassmorphism Agency Profile Card (Live Agent Logo + Name + City)
+                  _buildLiquidGlassAgencyCard(
+                    agencyName: agencyName,
+                    agencyCity: agencyCity,
+                    agencyLogoUrl: agencyLogoUrl,
+                  ),
+
                   const SizedBox(height: 80),
                 ],
               ),
@@ -1481,68 +1603,281 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       extendBody: true,
       bottomNavigationBar: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.only(left: 16, right: 16, bottom: 12),
-          child: SizedBox(
-            height: 50,
-            width: double.infinity,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: <Color>[Color(0xFF064E3B), Color(0xFF047857)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: const Color(0xFFD4AF37),
-                  width: 1.4,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF064E3B).withValues(alpha: 0.35),
-                    blurRadius: 8,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => _handleBottomCtaTap(context, item, priceStr),
-                  borderRadius: BorderRadius.circular(16),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          _bottomButtonIcon(),
-                          color: const Color(0xFFD4AF37),
-                          size: 20,
+          padding: const EdgeInsets.only(right: 18, bottom: 16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [
+                          Color(0xFF064E3B),
+                          Color(0xFF047857),
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(
+                        color: const Color(0xFF34D399).withValues(alpha: 0.60),
+                        width: 1.3,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF064E3B)
+                              .withValues(alpha: 0.35),
+                          blurRadius: 14,
+                          offset: const Offset(0, 5),
                         ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            _bottomButtonLabel(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.2,
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () =>
+                            _handleBottomCtaTap(context, item, priceStr),
+                        borderRadius: BorderRadius.circular(28),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 22, vertical: 12),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _bottomButtonIcon(),
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _activeJourney != null
+                                    ? 'View Status'
+                                    : 'Book Now',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Liquid Glassmorphism Agency Card displaying the live agency logo, name, verified badge, and city.
+  Widget _buildLiquidGlassAgencyCard({
+    required String agencyName,
+    required String agencyCity,
+    required String? agencyLogoUrl,
+  }) {
+    return ValueListenableBuilder<int>(
+      valueListenable: ApiService.agencyLogoVersion,
+      builder: (context, version, _) {
+        final rawLogo = (agencyLogoUrl ?? '').trim();
+        final hasLogo =
+            rawLogo.isNotEmpty && !rawLogo.startsWith('VERIFIED_PURGED');
+        final baseResolved = hasLogo ? ApiService.getImageUrl(rawLogo) : '';
+        final bustedLogoUrl = baseResolved.isNotEmpty
+            ? (baseResolved.contains('?')
+            ? '$baseResolved&v=$version'
+            : '$baseResolved?v=$version')
+            : '';
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Stack(
+              children: [
+                // 1. Subtle Ambient Logo Backdrop behind the frosted glass
+                if (bustedLogoUrl.isNotEmpty)
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: 0.22,
+                      child: Image.network(
+                        bustedLogoUrl,
+                        key: ValueKey('btm_bg_$bustedLogoUrl'),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+
+                // 2. Frosted Liquid Glass Layer
+                BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.white.withValues(alpha: 0.78),
+                          const Color(0xFFECFDF5).withValues(alpha: 0.62),
+                          const Color(0xFFE0F2FE).withValues(alpha: 0.56),
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.92),
+                        width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                          const Color(0xFF0F172A).withValues(alpha: 0.08),
+                          blurRadius: 22,
+                          spreadRadius: 0,
+                          offset: const Offset(0, 8),
+                        ),
+                        BoxShadow(
+                          color: Colors.white.withValues(alpha: 0.95),
+                          blurRadius: 12,
+                          spreadRadius: -3,
+                          offset: const Offset(-2, -2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        // Left Side: Circular Liquid Glass Ring with Live Agency Logo
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: const LinearGradient(
+                              colors: [
+                                Color(0xFF2563EB),
+                                Color(0xFF0D9488),
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF2563EB)
+                                    .withValues(alpha: 0.28),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          padding: const EdgeInsets.all(2.2),
+                          child: Container(
+                            decoration: const BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                            ),
+                            child: ClipOval(
+                              child: bustedLogoUrl.isNotEmpty
+                                  ? Image.network(
+                                bustedLogoUrl,
+                                key: ValueKey('btm_fg_$bustedLogoUrl'),
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    _buildAgencyInitials(agencyName),
+                              )
+                                  : _buildAgencyInitials(agencyName),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+
+                        // Right Side: Label + Agency Name + Verified Badge + City
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'PACKAGE OFFERED BY',
+                                style: TextStyle(
+                                  color: Color(0xFF475569),
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      agencyName,
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: -0.2,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  const Icon(
+                                    Icons.verified_rounded,
+                                    color: Color(0xFF2563EB),
+                                    size: 16,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.location_on_rounded,
+                                    color: Color(0xFFD97706),
+                                    size: 12.5,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Expanded(
+                                    child: Text(
+                                      agencyCity.trim().isNotEmpty
+                                          ? agencyCity.trim()
+                                          : 'Verified Partner City',
+                                      style: const TextStyle(
+                                        color: Color(0xFF475569),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -1727,6 +2062,31 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildAgencyInitials(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final initials = parts.isEmpty
+        ? 'U'
+        : (parts.length == 1
+        ? parts.first[0].toUpperCase()
+        : '${parts.first[0]}${parts.last[0]}'.toUpperCase());
+    return Container(
+      color: const Color(0xFF064E3B),
+      alignment: Alignment.center,
+      child: Text(
+        initials,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 18,
+          fontWeight: FontWeight.w900,
+        ),
       ),
     );
   }
@@ -1931,20 +2291,23 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
       String formattedPrice, {
         bool isPreferenceUpdate = false,
       }) async {
-    final profile =
-        _cachedPilgrimProfile ?? await ApiService.fetchUserProfile();
+    JsonMap? profile = _cachedPilgrimProfile;
+    if (profile == null) {
+      final fetched = await ApiService.fetchPilgrimProfileOnly();
+      if (fetched != null) {
+        profile = JsonMap.from(fetched);
+      }
+    }
     if (!parentContext.mounted) return;
 
     if (profile == null) {
-      LoginPromptSheet.show(
-        parentContext,
-        title: 'Session Expired — Please Log In',
-        message:
-        'Please verify your mobile number to submit your enquiry to the agency.',
-      );
-      return;
+      final reauthed = await _ensurePilgrimSignedInViaQuickOtp(parentContext);
+      if (!reauthed || !parentContext.mounted) return;
+      profile = _cachedPilgrimProfile;
+      if (profile == null) return;
     }
-    _cachedPilgrimProfile = JsonMap.from(profile);
+    _cachedPilgrimProfile = profile;
+    final activeProfile = profile;
 
     final pkgId = _resolvePackageId(item);
     if (pkgId == null || pkgId <= 0) {
@@ -1972,13 +2335,15 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
         '${item['available_seats'] ?? item['availableSeatsCount'] ?? 20}') ??
         20;
 
-    final verifiedName = (profile['full_name'] ?? 'Pilgrim').toString().trim();
-    final rawProfileMobile = (profile['mobile'] ?? '').toString().trim();
+    final verifiedName =
+    (activeProfile['full_name'] ?? 'Pilgrim').toString().trim();
+    final rawProfileMobile =
+    (activeProfile['mobile'] ?? '').toString().trim();
     final cleanDigits = rawProfileMobile.replaceAll(RegExp(r'[^0-9]'), '');
     final verifiedMobile10 = cleanDigits.length >= 10
         ? cleanDigits.substring(cleanDigits.length - 10)
         : cleanDigits;
-    final defaultCity = (profile['city'] ??
+    final defaultCity = (activeProfile['city'] ??
         item['dept_city'] ??
         item['departure_city'] ??
         item['departureCity'] ??
@@ -2350,7 +2715,7 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                           agencyId: agentId,
                           pilgrimName: verifiedName,
                           mobile: verifiedMobile10,
-                          email: profile['email']?.toString(),
+                          email: activeProfile['email']?.toString(),
                           city: pCity,
                           pilgrimsCount: seatsInterested,
                           message: combinedMessage,
@@ -2360,17 +2725,14 @@ class _PackageDetailScreenState extends State<PackageDetailScreen> {
                           if (!(await ApiService.isLoggedIn(role: 'pilgrim'))) {
                             if (sheetCtx.mounted) Navigator.pop(sheetCtx);
                             if (parentContext.mounted) {
-                              LoginPromptSheet.show(
+                              await MainNavigationScreen.showQuickOtpDialog(
                                 parentContext,
-                                title: 'Log In to Request Enquiry',
-                                message:
-                                'Please log in to your pilgrim account to submit this enquiry.',
+                                isAgentLogin: false,
                               );
                             }
                             return false;
                           }
 
-                          // If agent moved it to LEAD/BOOKING while modal was open, reload & lock cleanly
                           await _loadFullDetail();
                           setModalState(() {
                             inlineError = ApiService.lastError.isNotEmpty

@@ -9,7 +9,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/exact_package_card.dart';
-import '../../widgets/feature_card.dart';
 import '../../widgets/kaaba_background_painter.dart';
 import '../../widgets/package_ai_bot_sheet.dart';
 import '../../widgets/shimmer_loading.dart';
@@ -43,44 +42,41 @@ class _HomeScreenState extends State<HomeScreen> {
   String _selectedFeaturedCategory = 'All';
   String _currentLocation = 'Bengaluru, India';
 
-  // Fallback local slides shown ONLY when 0 active banners exist in Super Admin
-  final List<JsonMap> _fallbackBannerData = const <JsonMap>[
+  // Default hero banners shown in Pilgrim Portal top carousel
+  final List<JsonMap> _defaultHeroBanners = const <JsonMap>[
     {
       'is_live': false,
-      'badge_text': 'Special Offer  Up to 20% OFF',
-      'title': '★ SPECIAL DEALS\nBest Umrah Packages',
-      'subtitle':
-      'Book together and enjoy customized Umrah packages for family.',
-      'imageAsset': 'assets/images/makka.jpg',
-      'action_type': 'none',
-      'action_target': '',
+      'badge_text': '',
+      'title': '',
+      'subtitle': '',
+      'imageAsset': 'assets/images/Compare Umrah Packages in Seconds.webp',
+      'action_type': 'screen',
+      'action_target': 'packages',
     },
     {
       'is_live': false,
-      'badge_text': '🕌 HOLY MAKKAH',
-      'title': 'A Journey of Faith\nBest Umrah Packages',
-      'subtitle':
-      'Experience sacred Umrah journeys near Al-Haram with UmrahaGo.',
-      'imageAsset': 'assets/images/makka.jpg',
-      'action_type': 'none',
-      'action_target': '',
+      'badge_text': '',
+      'title': '',
+      'subtitle': '',
+      'imageAsset': 'assets/images/Last Minute Umrah Deals Banner.webp',
+      'action_type': 'screen',
+      'action_target': 'packages',
     },
     {
       'is_live': false,
-      'badge_text': '✨ SPIRITUAL MADINAH',
-      'title': 'Peace & Blessings\nMadinah Stays',
-      'subtitle':
-      'Comfortable stays near Masjid An-Nabawi Al-Sharif with guided Ziyarat.',
-      'imageAsset': 'assets/images/madina.jpg',
-      'action_type': 'none',
-      'action_target': '',
+      'badge_text': '',
+      'title': '',
+      'subtitle': '',
+      'imageAsset': 'assets/images/A Spiritual Family Journey.webp',
+      'action_type': 'screen',
+      'action_target': 'packages',
     },
   ];
 
   List<JsonMap> _liveBanners = <JsonMap>[];
 
   List<JsonMap> get _activeCarouselList =>
-      _liveBanners.isNotEmpty ? _liveBanners : _fallbackBannerData;
+      _liveBanners.isNotEmpty ? _liveBanners : _defaultHeroBanners;
 
   final String _searchQuery = '';
   bool _isLoadingLivePackages = true;
@@ -720,7 +716,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final double screenWidth = MediaQuery.of(context).size.width;
-    final double bannerHeight = (screenWidth * 0.36).clamp(130.0, 150.0);
+    final double bannerHeight = (screenWidth * 0.42).clamp(160.0, 210.0);
 
     return Container(
       color: AppColors.background,
@@ -768,11 +764,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         delegate: SliverChildListDelegate([
                           const SizedBox(height: 12),
                           _buildFeaturedPackagesSection(context, screenWidth),
-                          const SizedBox(height: 20),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: _buildWhyChooseSection(),
-                          ),
+                          const SizedBox(height: 16),
+                          _buildUmrahaGoFooter(),
                           const SizedBox(height: 100),
                         ]),
                       ),
@@ -840,15 +833,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (isLive)
                         CachedNetworkImage(
                           imageUrl: (item['full_image_url'] ?? '').toString(),
-                          fit: BoxFit.contain,
+                          fit: BoxFit.fill,
                           alignment: Alignment.center,
                           placeholder: (context, url) => Container(
                             color: AppColors.primary,
                             child: CustomPaint(painter: KaabaBackgroundPainter()),
                           ),
                           errorWidget: (context, url, error) => Image.asset(
-                            'assets/images/makka.jpg',
-                            fit: BoxFit.contain,
+                            'assets/images/Compare Umrah Packages in Seconds.webp',
+                            fit: BoxFit.fill,
                             alignment: Alignment.center,
                             errorBuilder: (_, __, ___) => Container(
                               color: AppColors.primary,
@@ -859,9 +852,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         )
                       else
                         Image.asset(
-                          (item['imageAsset'] ?? 'assets/images/makka.jpg')
+                          (item['imageAsset'] ??
+                                  'assets/images/Compare Umrah Packages in Seconds.webp')
                               .toString(),
-                          fit: BoxFit.contain,
+                          fit: BoxFit.fill,
                           alignment: Alignment.center,
                           errorBuilder: (_, __, ___) => Container(
                             color: AppColors.primary,
@@ -1438,92 +1432,65 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildWhyChooseSection() {
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Container(
-                height: 1,
+  Widget _buildUmrahaGoFooter() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 40,
+                height: 1.2,
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
                     colors: <Color>[Colors.transparent, AppColors.royalGold],
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(
-              Icons.square_rounded,
-              size: 6,
-              color: AppColors.royalGold,
-            ),
-            const SizedBox(width: 8),
-            const Text(
-              'Why Choose UmrahaGo?',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.mosque_rounded,
+                color: AppColors.primary,
+                size: 18,
               ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(
-              Icons.square_rounded,
-              size: 6,
-              color: AppColors.royalGold,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Container(
-                height: 1,
+              const SizedBox(width: 8),
+              const Text(
+                'UmrahaGo',
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 40,
+                height: 1.2,
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
                     colors: <Color>[AppColors.royalGold, Colors.transparent],
                   ),
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Your Trusted Umrah & Hajj Companion',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
             ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        const Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: FeatureCard(
-                icon: Icons.verified_outlined,
-                title: 'Best Price\nGuarantee',
-                subtitle: 'We offer best\nprices for you',
-              ),
-            ),
-            Expanded(
-              child: FeatureCard(
-                icon: Icons.domain_rounded,
-                title: 'Handpicked\nHotels',
-                subtitle: 'Comfortable stays\nnear holy places',
-              ),
-            ),
-            Expanded(
-              child: FeatureCard(
-                icon: Icons.headset_mic_outlined,
-                isSupportIcon: true,
-                title: '24/7\nSupport',
-                subtitle: 'We are here\nnear holy places',
-              ),
-            ),
-            Expanded(
-              child: FeatureCard(
-                icon: Icons.verified_user_outlined,
-                title: 'Secure\nBooking',
-                subtitle: '100% safe and\nsecure booking',
-              ),
-            ),
-          ],
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 

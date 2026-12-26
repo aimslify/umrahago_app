@@ -1,9 +1,9 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../screens/main_navigation_screen.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/agency_banner_card.dart';
 import '../../widgets/animated_touch_card.dart';
 import '../../widgets/three_d_dual_color_button.dart';
 import '../../widgets/umrah_app_bar.dart';
@@ -28,7 +28,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   final ScrollController _categoryScrollController = ScrollController();
 
   bool _isLoading = true;
-  bool _signedInLocally = false;
+  bool _hasPilgrimToken = false;
   JsonMap _counters = <String, dynamic>{
     'total': 0,
     'in_progress': 0,
@@ -63,36 +63,125 @@ class _BookingsScreenState extends State<BookingsScreen> {
   @override
   void initState() {
     super.initState();
-    if (!_effectiveIsGuest) {
-      _loadJourneys();
-    } else {
-      _isLoading = false;
-    }
+    ApiService.authStateVersion.addListener(_onGlobalAuthChanged);
+    _syncAuthAndLoadJourneys();
   }
 
   @override
   void didUpdateWidget(covariant BookingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isGuest != widget.isGuest) {
-      if (!_effectiveIsGuest) {
-        _loadJourneys();
-      }
+      _syncAuthAndLoadJourneys();
     }
   }
 
   @override
   void dispose() {
+    ApiService.authStateVersion.removeListener(_onGlobalAuthChanged);
     _pageController.dispose();
     _categoryScrollController.dispose();
     super.dispose();
   }
 
-  bool get _effectiveIsGuest => widget.isGuest && !_signedInLocally;
+  void _onGlobalAuthChanged() {
+    _syncAuthAndLoadJourneys();
+  }
+
+  /// Checks real Pilgrim JWT in storage — even if parent passed a stale `widget.isGuest == true`!
+  bool get _effectiveIsGuest => !_hasPilgrimToken;
+
+  String? _resolveAgencyLogo(JsonMap item) {
+    final raw = item['agency_logo_url'] ??
+        item['agency_logo'] ??
+        item['logo_url'] ??
+        item['logo'] ??
+        (item['agency'] is Map
+            ? (item['agency']['agency_logo_url'] ??
+                item['agency']['agency_logo'] ??
+                item['agency']['logo_url'] ??
+                item['agency']['logo'])
+            : null) ??
+        (item['package'] is Map
+            ? (item['package']['agency_logo_url'] ??
+                item['package']['agency_logo'] ??
+                item['package']['logo_url'] ??
+                item['package']['logo'])
+            : null) ??
+        (item['lead'] is Map
+            ? (item['lead']['agency_logo_url'] ?? item['lead']['logo_url'])
+            : null) ??
+        (item['booking'] is Map
+            ? (item['booking']['agency_logo_url'] ?? item['booking']['logo_url'])
+            : null) ??
+        (item['enquiry'] is Map
+            ? (item['enquiry']['agency_logo_url'] ?? item['enquiry']['logo_url'])
+            : null);
+    final clean = (raw ?? '').toString().trim();
+    if (clean.isEmpty || clean.startsWith('VERIFIED_PURGED')) return null;
+    return clean;
+  }
+
+  String _resolveAgencyCity(JsonMap item, String fallbackCity) {
+    final raw = item['agency_city'] ??
+        item['city'] ??
+        (item['agency'] is Map
+            ? (item['agency']['city'] ?? item['agency']['agency_city'])
+            : null) ??
+        fallbackCity;
+    final clean = raw.toString().trim();
+    return clean.isNotEmpty ? clean : fallbackCity;
+  }
+
+  Future<void> _syncAuthAndLoadJourneys() async {
+    final loggedIn = await ApiService.isLoggedIn(role: 'pilgrim');
+    if (!mounted) return;
+
+    if (!loggedIn) {
+      setState(() {
+        _hasPilgrimToken = false;
+        _journeys = <JsonMap>[];
+        _counters = <String, dynamic>{
+          'total': 0,
+          'in_progress': 0,
+          'completed': 0,
+          'cancelled': 0,
+        };
+        _isLoading = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _hasPilgrimToken = true;
+    });
+    await _loadJourneys();
+  }
 
   Future<void> _loadJourneys() async {
-    setState(() => _isLoading = true);
+    final stillLoggedIn = await ApiService.isLoggedIn(role: 'pilgrim');
+    if (!stillLoggedIn) {
+      if (!mounted) return;
+      setState(() {
+        _hasPilgrimToken = false;
+        _isLoading = false;
+      });
+      return;
+    }
+
+    if (mounted) setState(() => _isLoading = true);
     final res = await ApiService.fetchPilgrimJourneys();
     if (!mounted) return;
+
+    // If token was invalidated (401) during the call, flip cleanly back to guest prompt
+    final tokenAfterCall = await ApiService.isLoggedIn(role: 'pilgrim');
+    if (!mounted) return;
+    if (!tokenAfterCall) {
+      setState(() {
+        _hasPilgrimToken = false;
+        _isLoading = false;
+      });
+      return;
+    }
 
     final rawCounters = res['counters'];
     final rawList = res['journeys'];
@@ -107,6 +196,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
     }
 
     setState(() {
+      _hasPilgrimToken = true;
       _counters = rawCounters is Map
           ? JsonMap.from(rawCounters)
           : <String, dynamic>{
@@ -126,12 +216,10 @@ class _BookingsScreenState extends State<BookingsScreen> {
       isAgentLogin: false,
     );
     if (userObj != null && mounted) {
-      setState(() => _signedInLocally = true);
-      await _loadJourneys();
+      await _syncAuthAndLoadJourneys();
     }
   }
 
-  /// Strips all spaces & symbols -> returns pure digits with country code (e.g. '919876543210')
   String _normalizeWhatsAppDigits(String? rawPhone) {
     final digits = (rawPhone ?? '').replaceAll(RegExp(r'[^0-9]'), '').trim();
     if (digits.isEmpty) return '';
@@ -209,7 +297,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
     return '$dd $mon ${parsed.year} • $hour12:$minStr $amPm';
   }
 
-  String _resolveDocBadgeLabel(String stage, String? rawDoc, String? backendLbl) {
+  String _resolveDocBadgeLabel(
+      String stage, String? rawDoc, String? backendLbl) {
     if (backendLbl != null && backendLbl.trim().isNotEmpty) {
       return backendLbl.trim();
     }
@@ -226,7 +315,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
     return 'Docs Pending';
   }
 
-  String _resolvePayBadgeLabel(String stage, String? rawPay, String? backendLbl) {
+  String _resolvePayBadgeLabel(
+      String stage, String? rawPay, String? backendLbl) {
     if (backendLbl != null && backendLbl.trim().isNotEmpty) {
       return backendLbl.trim();
     }
@@ -255,7 +345,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
       if (list.isNotEmpty) return list;
     }
 
-    // Fallback timeline builder if backend response came from an older cached route
     final stage = (item['stage'] ?? 'ENQUIRY').toString();
     final ticket =
     (item['ticket_number'] ?? item['display_code'] ?? 'ENQ').toString();
@@ -321,7 +410,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
           {
             'step_key': 'BOOKING',
             'title': 'Booking Confirmed',
-            'subtitle': 'Unlocks once Passport Docs & Full Payment are verified',
+            'subtitle':
+            'Unlocks once Passport Docs & Full Payment are verified',
             'timestamp': null,
             'state': 'upcoming',
           },
@@ -384,9 +474,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
     }
   }
 
-  // ===========================================================================
-  // TRACKING-APP STYLE JOURNEY HISTORY BOTTOM SHEET
-  // ===========================================================================
   void _openJourneyTrackingSheet(JsonMap item) {
     final stage = (item['stage'] ?? 'ENQUIRY').toString();
     final bucket = (item['tab_bucket'] ?? 'In_Progress').toString();
@@ -395,11 +482,11 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final statusBadge = (item['status_badge'] ?? 'Active').toString();
     final pkgName = (item['pkg_name'] ?? 'Umrah Package').toString();
     final agencyName = (item['agency_name'] ?? 'Verified Agency').toString();
+    final agencyLogoUrl = _resolveAgencyLogo(item);
     final deptCity = (item['dept_city'] ?? 'India').toString();
     final deptDate = _formatReadableDate(item['dept_date']?.toString());
     final seats = int.tryParse('${item['seats'] ?? 1}') ?? 1;
 
-    // Strictly gate Direct Agency Support until moved from ENQUIRY -> LEAD or BOOKING!
     final bool isUnlockedStage = stage == 'LEAD' || stage == 'BOOKING';
     final bool canContactAgency = isUnlockedStage &&
         bucket != 'Cancelled' &&
@@ -466,7 +553,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Header Row: Ticket Number + Status Pill + Close
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -524,7 +610,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    // Full Package Name
                     Text(
                       pkgName,
                       style: const TextStyle(
@@ -534,14 +619,61 @@ class _BookingsScreenState extends State<BookingsScreen> {
                         height: 1.25,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '$agencyName • Departs $deptDate from $deptCity • $seats ${seats == 1 ? "Seat" : "Seats"}',
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    const SizedBox(height: 6),
+                    ValueListenableBuilder<int>(
+                      valueListenable: ApiService.agencyLogoVersion,
+                      builder: (_, version, __) {
+                        final resolved = (agencyLogoUrl != null &&
+                            agencyLogoUrl.isNotEmpty)
+                            ? ApiService.getImageUrl(agencyLogoUrl)
+                            : '';
+                        final bustedUrl = resolved.isNotEmpty
+                            ? (resolved.contains('?')
+                            ? '$resolved&v=$version'
+                            : '$resolved?v=$version')
+                            : '';
+                        return Row(
+                          children: [
+                            if (bustedUrl.isNotEmpty) ...[
+                              Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: AppColors.primary
+                                        .withValues(alpha: 0.35),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: ClipOval(
+                                  child: Image.network(
+                                    bustedUrl,
+                                    key: ValueKey('track_logo_$bustedUrl'),
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const Icon(
+                                      Icons.storefront_outlined,
+                                      size: 12,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Expanded(
+                              child: Text(
+                                '$agencyName • Departs $deptDate from $deptCity • $seats ${seats == 1 ? "Seat" : "Seats"}',
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 10),
                     Wrap(
@@ -564,8 +696,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 ),
               ),
               const Divider(height: 1, color: AppColors.borderLight),
-
-              // Vertical Parcel-Tracker Style Timeline
               Flexible(
                 child: SingleChildScrollView(
                   physics: const BouncingScrollPhysics(),
@@ -602,8 +732,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
                   ),
                 ),
               ),
-
-              // Bottom Direct Agency Support Section (Strictly Unlocked ONLY in LEAD / BOOKING!)
               SafeArea(
                 top: false,
                 child: Container(
@@ -874,7 +1002,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
           UmrahAppBar(
             currentLocation: 'Bengaluru, India',
             onLocationTap: () {},
-            onNotificationTap: _loadJourneys,
+            onNotificationTap: _syncAuthAndLoadJourneys,
             notificationCount: _effectiveIsGuest ? 0 : activeProgressCount,
           ),
           Expanded(
@@ -884,7 +1012,13 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 color: AppColors.background,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
               ),
-              child: _effectiveIsGuest
+              child: _isLoading && !_hasPilgrimToken
+                  ? const Center(
+                child: CircularProgressIndicator(
+                  color: AppColors.primary,
+                ),
+              )
+                  : _effectiveIsGuest
                   ? Padding(
                 padding: const EdgeInsets.all(20.0),
                 child: Center(child: _buildGuestBookingsView(context)),
@@ -924,7 +1058,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
                             ? _journeys
                             : _journeys
                             .where((j) =>
-                        (j['tab_bucket'] ?? '') ==
+                        (j['tab_bucket'] ??
+                            '') ==
                             bucket)
                             .toList();
 
@@ -941,7 +1076,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
                                       .size
                                       .height *
                                       0.42,
-                                  child: _buildEmptyBookingsState(
+                                  child:
+                                  _buildEmptyBookingsState(
                                     context,
                                     label,
                                   ),
@@ -1309,8 +1445,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   Widget _buildJourneyCard(JsonMap item) {
-    final stage =
-    (item['stage'] ?? 'ENQUIRY').toString(); // ENQUIRY | LEAD | BOOKING
+    final stage = (item['stage'] ?? 'ENQUIRY').toString();
     final bucket = (item['tab_bucket'] ?? 'In_Progress').toString();
     final statusBadge = (item['status_badge'] ?? 'Enquiry Submitted').toString();
     final ticketNumber =
@@ -1320,10 +1455,9 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final deptDate = _formatReadableDate(item['dept_date']?.toString());
     final seats = int.tryParse('${item['seats'] ?? 1}') ?? 1;
     final agencyName = (item['agency_name'] ?? 'Verified Agency').toString();
-    final bannerUrl =
-    ApiService.getImageUrl(item['banner_image_url']?.toString());
+    final agencyCity = _resolveAgencyCity(item, deptCity);
+    final agencyLogoUrl = _resolveAgencyLogo(item);
 
-    // STRICT RULE: Direct Agency Support is hidden while stage == 'ENQUIRY'!
     final bool isUnlockedStage = stage == 'LEAD' || stage == 'BOOKING';
     final bool showDirectAgencySupport = isUnlockedStage &&
         bucket != 'Cancelled' &&
@@ -1382,7 +1516,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. TOP TITLE BAR: STRICTLY TWO ITEMS -> Ticket Number (Left) & Status (Right)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
               child: Row(
@@ -1425,16 +1558,12 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 ],
               ),
             ),
-
             const Divider(height: 1, color: AppColors.borderLight),
-
-            // 2. BODY: FULL PACKAGE NAME BELOW TITLE + DOCS & PAYMENT STATUS + DETAILS
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Full Package Name (No 1-line ellipsis truncation!)
                   Text(
                     pkgName,
                     style: const TextStyle(
@@ -1444,10 +1573,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                       height: 1.25,
                     ),
                   ),
-
                   const SizedBox(height: 8),
-
-                  // Docs & Payment Pending / Partial / Verified Chips
                   Wrap(
                     spacing: 6,
                     runSpacing: 5,
@@ -1464,37 +1590,19 @@ class _BookingsScreenState extends State<BookingsScreen> {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 11),
-
-                  // Package Thumbnail + Agency, Departure & Seats Row
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: SizedBox(
-                          width: 82,
-                          height: 74,
-                          child: CachedNetworkImage(
-                            imageUrl: bannerUrl,
-                            fit: BoxFit.cover,
-                            placeholder: (context, url) => Container(
-                              color: AppColors.islamicMist,
-                              child: const Icon(
-                                Icons.mosque_outlined,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                            errorWidget: (context, url, error) => Container(
-                              color: const Color(0xFF1E293B),
-                              child: const Icon(
-                                Icons.mosque,
-                                color: Colors.white38,
-                                size: 26,
-                              ),
-                            ),
-                          ),
+                      SizedBox(
+                        width: 82,
+                        height: 74,
+                        child: AgencyBannerCard(
+                          agencyName: agencyName,
+                          agencyCity: agencyCity,
+                          agencyLogoUrl: agencyLogoUrl,
+                          compact: true,
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -1573,12 +1681,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 ],
               ),
             ),
-
             const Divider(height: 1, color: AppColors.borderLight),
-
-            // 3. FOOTER:
-            //    - ENQUIRY Stage (or Cancelled): NO Direct Agency Support -> shows Live Tracking prompt
-            //    - LEAD / BOOKING Stage: Direct Agency Support (Call & Zero-Space WhatsApp) + Track link
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
               decoration: const BoxDecoration(

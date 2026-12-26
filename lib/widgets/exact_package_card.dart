@@ -1,14 +1,14 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import 'agency_banner_card.dart';
 
 /// Pixel-perfect Package Card matching user layout requirements:
 /// - Heart Icon at Top Right Corner of Package Card
-/// - Left Image Column: Single Vertical Photo (Hotel Al-Olayan Al-Khalil Makkah)
+/// - Left Column: AgencyBannerCard (70% Logo / 20% Agency Name / 10% City with Glassmorphism)
 /// - Details Area:
-///   - Top Row: Premium Gold Badge
+///   - Top Row: Premium Gold Badge + Live Departs In Badge
 ///   - Title & Agency Name
-///   - Departs In Badge
 ///   - Clean Details Column: 14 Days | Makkah 7D | Madina 7D, Makkah Hotel, Madinah Hotel
 ///   - Line 3: Madinah Hotel (Left) + Seats Left Badge (Right)
 ///   - Line 4: Price & per person (Right Aligned)
@@ -37,6 +37,46 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
   void initState() {
     super.initState();
     _isFav = widget.isFavorite;
+    _syncFavState();
+    ApiService.wishlistVersion.addListener(_syncFavState);
+  }
+
+  @override
+  void didUpdateWidget(covariant ExactPackageCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncFavState();
+  }
+
+  @override
+  void dispose() {
+    ApiService.wishlistVersion.removeListener(_syncFavState);
+    super.dispose();
+  }
+
+  Future<void> _syncFavState() async {
+    final pkgId =
+        int.tryParse('${widget.item['package_id'] ?? widget.item['id'] ?? 0}') ?? 0;
+    final savedIds = await ApiService.getLocalWishlistIds();
+    final isSaved = savedIds.contains(pkgId) || widget.isFavorite;
+    if (mounted && _isFav != isSaved) {
+      setState(() {
+        _isFav = isSaved;
+      });
+    }
+  }
+
+  Future<void> _handleHeartTap() async {
+    final pkgId =
+        int.tryParse('${widget.item['package_id'] ?? widget.item['id'] ?? 0}') ?? 0;
+    setState(() {
+      _isFav = !_isFav;
+    });
+    if (pkgId > 0) {
+      await ApiService.toggleWishlist(pkgId);
+    }
+    if (widget.onFavoriteTap != null) {
+      widget.onFavoriteTap!();
+    }
   }
 
   String _formatCurrency(dynamic priceVal) {
@@ -46,7 +86,7 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
       numVal = priceVal.toDouble();
     } else {
       numVal = double.tryParse(
-              priceVal.toString().replaceAll(RegExp(r'[^0-9.]'), '')) ??
+          priceVal.toString().replaceAll(RegExp(r'[^0-9.]'), '')) ??
           128000.0;
     }
 
@@ -63,7 +103,7 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
     String formattedOther = '';
     while (otherDigits.length > 2) {
       formattedOther =
-          ',${otherDigits.substring(otherDigits.length - 2)}$formattedOther';
+      ',${otherDigits.substring(otherDigits.length - 2)}$formattedOther';
       otherDigits = otherDigits.substring(0, otherDigits.length - 2);
     }
     formattedOther = '$otherDigits$formattedOther';
@@ -71,23 +111,36 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
     return '₹ $formattedOther,$lastThree';
   }
 
-  String _calculateDaysRemaining(dynamic departureDateVal) {
-    if (departureDateVal == null || departureDateVal.toString().isEmpty) {
-      return 'Departs in 5 Days';
+  /// Calculates live days remaining strictly from the package's departure date.
+  /// Compares midnight-to-midnight so afternoon checks don't lose a day.
+  String _calculateDaysRemaining(Map<String, dynamic> map) {
+    final dynamic departureDateVal = map['dept_date'] ??
+        map['departure_date'] ??
+        map['departureDate'] ??
+        map['validity_expiry_date'];
+
+    if (departureDateVal == null || departureDateVal.toString().trim().isEmpty) {
+      return '';
     }
 
     try {
-      final DateTime depDate = DateTime.parse(departureDateVal.toString());
-      final int diff = depDate.difference(DateTime.now()).inDays;
-      if (diff > 0) {
+      final DateTime parsed = DateTime.parse(departureDateVal.toString().trim());
+      final DateTime now = DateTime.now();
+      final DateTime today = DateTime(now.year, now.month, now.day);
+      final DateTime depDay = DateTime(parsed.year, parsed.month, parsed.day);
+      final int diff = depDay.difference(today).inDays;
+
+      if (diff > 1) {
         return 'Departs in $diff Days';
+      } else if (diff == 1) {
+        return 'Departs Tomorrow';
       } else if (diff == 0) {
         return 'Departs Today';
       } else {
-        return 'Departs Soon';
+        return 'Departed';
       }
     } catch (_) {
-      return 'Departs in 5 Days';
+      return '';
     }
   }
 
@@ -106,28 +159,43 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
     final map = widget.item;
 
     final String title =
-        (map['title'] ?? map['package_name'] ?? 'Economy Umrah – Dec Batch')
-            .toString();
-    final String agencyName = (map['agency_name'] ??
-            map['agencyName'] ??
-            map['agency'] ??
-            'Noor Travels Bangalore')
+    (map['title'] ?? map['package_name'] ?? 'Economy Umrah – Dec Batch')
         .toString();
+    final String agencyName = (map['agency_name'] ??
+        map['agencyName'] ??
+        map['agency'] ??
+        'Verified Partner')
+        .toString();
+    final String agencyCity = (map['agency_city'] ??
+        map['departure_city'] ??
+        map['dept_city'] ??
+        '')
+        .toString();
+    final String? agencyLogoUrl = (map['agency_logo_url'] ??
+        map['logo_url'] ??
+        map['banner_image_url'] ??
+        map['cover_image_url'] ??
+        (map['agency'] is Map
+            ? (map['agency']['agency_logo_url'] ?? map['agency']['logo_url'])
+            : null))
+        ?.toString();
+
     final String durationDays = (map['duration_days'] ??
-            map['durationDays'] ??
-            map['duration'] ??
-            '14')
+        map['durationDays'] ??
+        map['duration'] ??
+        '14')
         .toString()
         .replaceAll(RegExp(r'[^0-9]'), '');
 
     final int totalDays = int.tryParse(durationDays) ?? 14;
     final int rawMakDays = int.tryParse(
-            (map['makkah_days'] ?? map['makkahDays'] ?? '').toString()) ??
+        (map['makkah_days'] ?? map['makkahDays'] ?? '').toString()) ??
         (totalDays / 2).ceil();
     final int rawMadDays = int.tryParse(
-            (map['madinah_days'] ?? map['madinahDays'] ?? '').toString()) ??
+        (map['madinah_days'] ?? map['madinahDays'] ?? '').toString()) ??
         (totalDays - rawMakDays);
-    final String staySplitText = '$totalDays Days | Makkah ${rawMakDays}D | Madina ${rawMadDays}D';
+    final String staySplitText =
+        '$totalDays Days | Makkah ${rawMakDays}D | Madina ${rawMadDays}D';
 
     final String makkahDistance = _cleanDistanceString(
         map['makkah_distance'] ?? map['makkahDistance'], '550 m');
@@ -136,29 +204,21 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
 
     final String formattedPrice = _formatCurrency(map['price']);
     final String seatsLeft = (map['available_seats'] ??
-            map['availableSeats'] ??
-            map['availableSeatsCount'] ??
-            '12')
+        map['availableSeats'] ??
+        map['availableSeatsCount'] ??
+        '12')
         .toString();
-    final String departsText =
-        _calculateDaysRemaining(map['departure_date'] ?? map['departureDate']);
+    final String departsText = _calculateDaysRemaining(map);
     final String badgeText =
-        (map['badge_text'] ?? map['badgeText'] ?? map['category'] ?? 'Premium')
-            .toString();
-
-    final String rawImageUrl = (map['cover_image_url'] ??
-            map['coverImageUrl'] ??
-            map['imageUrl'] ??
-            map['imageAsset'])
-        ?.toString() ??
-        '';
-    final String fullImageUrl = ApiService.getImageUrl(rawImageUrl);
+    (map['badge_text'] ?? map['badgeText'] ?? map['category'] ?? 'Premium')
+        .toString();
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 0, vertical: 6),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
-        child: BackdropFilter(
+        child: ClipRect(
+          child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: Container(
             decoration: BoxDecoration(
@@ -176,11 +236,11 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
                 width: 1.2,
               ),
               boxShadow: [
-                BoxShadow(
-                  color: const Color(0x0F0F172A),
+                const BoxShadow(
+                  color: Color(0x0F0F172A),
                   blurRadius: 16,
                   spreadRadius: 0,
-                  offset: const Offset(0, 4),
+                  offset: Offset(0, 4),
                 ),
                 BoxShadow(
                   color: Colors.white.withValues(alpha: 0.80),
@@ -197,349 +257,322 @@ class _ExactPackageCardState extends State<ExactPackageCard> {
                 onTap: widget.onTap,
                 borderRadius: BorderRadius.circular(16),
                 child: Stack(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // 1. LEFT COLUMN: Single Column Vertical Cover Photo
-                      Align(
-                        alignment: Alignment.topLeft,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            width: 90,
-                            height: 140, // Height: 152px
-                            color: const Color(0xFFF1F5F9),
-                            child: Image.network(
-                              fullImageUrl.isNotEmpty
-                                  ? fullImageUrl
-                                  : 'https://cf.bstatic.com/xdata/images/hotel/max1024x768/221977792.jpg', // Hotel Al-Olayan Al-Khalil Makkah
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) {
-                                return Image.asset(
-                                  'assets/images/makka.jpg',
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) {
-                                    return const Center(
-                                      child: Icon(Icons.location_city_rounded,
-                                          color: Color(0xFF064E3B), size: 36),
-                                    );
-                                  },
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      const SizedBox(width: 10),
-
-                      // 2. RIGHT DETAILS COLUMN
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // Row 1 (Above Package Name): Gold Premium Badge + Departs In Badge side-by-side
-                            Row(
-                              children: [
-                                // Gold Yellow Premium Badge
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 3.5),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFDE047), // Bright Gold Yellow
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.star_rounded,
-                                          size: 12, color: Color(0xFF0F172A)),
-                                      const SizedBox(width: 2.5),
-                                      Text(
-                                        badgeText,
-                                        style: const TextStyle(
-                                          color: Color(0xFF0F172A),
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-
-                                const SizedBox(width: 6),
-
-                                // Soft Pink Departs In Badge (Next to Premium Badge!)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 3.5),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFFE4E6), // Soft Pink
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Text(
-                                    '🚀 $departsText',
-                                    style: const TextStyle(
-                                      color: Color(0xFF881337), // Dark Maroon
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 5),
-
-                            // Row 2: Title
-                            Padding(
-                              padding: const EdgeInsets.only(right: 28), // Reserve space for top right heart icon
-                              child: Text(
-                                title,
-                                style: const TextStyle(
-                                  color: Color(0xFF0F172A),
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.2,
-                                  height: 1.2,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                            // 1. LEFT COLUMN: Glassmorphism Agency Banner Card (70% Logo / 20% Name / 10% City)
+                            Align(
+                              alignment: Alignment.topLeft,
+                              child: AgencyBannerCard(
+                                agencyName: agencyName,
+                                agencyCity: agencyCity,
+                                agencyLogoUrl: agencyLogoUrl,
+                                width: 90,
+                                height: 140,
+                                compact: true,
+                                borderRadius: BorderRadius.circular(12),
                               ),
                             ),
 
-                            const SizedBox(height: 3),
+                            const SizedBox(width: 10),
 
-                            // Row 3: Agency Name
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.home_work_outlined,
-                                  color: Color(0xFF6B21A8),
-                                  size: 13,
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    agencyName,
-                                    style: const TextStyle(
-                                      color: Color(0xFF475569),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 5),
-
-                            // 1. Full Width Single Row for 14 Days Stay Split Text
-                            Row(
-                              children: [
-                                const Icon(
-                                    Icons.calendar_month_outlined,
-                                    color: Color(0xFF1E1B4B),
-                                    size: 14),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    staySplitText,
-                                    style: const TextStyle(
-                                      color: Color(0xFF0F172A),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 4),
-
-                            // 2. BOTTOM 2-COLUMN SECTION: Column 1 (Makkah, Madinah, Seats Left) | Column 2 (Compact Price Block)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                // COLUMN 1: Makkah, Madinah, Seats Left with Spacing
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                            // 2. RIGHT DETAILS COLUMN
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Row 1 (Above Package Name): Gold Premium Badge + Live Departs In Badge
+                                  Row(
                                     children: [
-                                      // Makkah Distance
-                                      Row(
-                                        children: [
-                                          const Icon(Icons.mosque_rounded,
-                                              color: Color(0xFF4C1D95),
-                                              size: 14),
-                                          const SizedBox(width: 4),
-                                          const Text(
-                                            'Makkah: ',
-                                            style: TextStyle(
-                                              color: Color(0xFF64748B),
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          Expanded(
-                                            child: Text(
-                                              makkahDistance,
-                                              style: const TextStyle(
-                                                color: Color(0xFF0F172A),
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-
-                                      const SizedBox(height: 3.5),
-
-                                      // Madinah Distance
-                                      Row(
-                                        children: [
-                                          const Icon(Icons.mosque_outlined,
-                                              color: Color(0xFF047857),
-                                              size: 14),
-                                          const SizedBox(width: 4),
-                                          const Text(
-                                            'Madinah: ',
-                                            style: TextStyle(
-                                              color: Color(0xFF64748B),
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          Expanded(
-                                            child: Text(
-                                              madinahDistance,
-                                              style: const TextStyle(
-                                                color: Color(0xFF047857),
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-
-                                      const SizedBox(height: 5),
-
-                                      // Seats Left Badge
+                                      // Gold Yellow Premium Badge
                                       Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 7, vertical: 2.5),
+                                            horizontal: 7, vertical: 3.5),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFDCFCE7), // Soft Light Mint Green
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                          color: const Color(0xFFFDE047), // Bright Gold Yellow
+                                          borderRadius: BorderRadius.circular(16),
                                         ),
-                                        child: Text(
-                                          'Seats Left: $seatsLeft',
-                                          style: const TextStyle(
-                                            color: Color(0xFF15803D), // Dark Green
-                                            fontSize: 11.5, // Decreased by -2px
-                                            fontWeight: FontWeight.w800,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.star_rounded,
+                                                size: 12, color: Color(0xFF0F172A)),
+                                            const SizedBox(width: 2.5),
+                                            Text(
+                                              badgeText,
+                                              style: const TextStyle(
+                                                color: Color(0xFF0F172A),
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w900,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+
+                                      if (departsText.isNotEmpty) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 3.5),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFFFE4E6), // Soft Pink
+                                            borderRadius: BorderRadius.circular(16),
                                           ),
+                                          child: Text(
+                                            '🚀 $departsText',
+                                            style: const TextStyle(
+                                              color: Color(0xFF881337), // Dark Maroon
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+
+                                  const SizedBox(height: 5),
+
+                                  // Row 2: Title
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                        right: 28), // Reserve space for top right heart icon
+                                    child: Text(
+                                      title,
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.2,
+                                        height: 1.2,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+
+                                  const SizedBox(height: 3),
+
+                                  // Row 3: Agency Name
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.home_work_outlined,
+                                        color: Color(0xFF6B21A8),
+                                        size: 13,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          agencyName,
+                                          style: const TextStyle(
+                                            color: Color(0xFF475569),
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
 
-                                const SizedBox(width: 6),
+                                  const SizedBox(height: 5),
 
-                                // COLUMN 2: Price Text Block (No BG, +6px Font Size)
-                                Column(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      alignment: Alignment.centerRight,
-                                      child: Text(
-                                        formattedPrice,
-                                        textAlign: TextAlign.right,
-                                        style: const TextStyle(
-                                          color: Color(0xFF0F172A),
-                                          fontSize: 24.5, // Increased by +6px
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: -0.5,
-                                          height: 1.1,
+                                  // 1. Full Width Single Row for 14 Days Stay Split Text
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.calendar_month_outlined,
+                                          color: Color(0xFF1E1B4B), size: 14),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          staySplitText,
+                                          style: const TextStyle(
+                                            color: Color(0xFF0F172A),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    const Text(
-                                      'per person',
-                                      textAlign: TextAlign.right,
-                                      style: TextStyle(
-                                        color: Color(0xFF64748B),
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w600,
-                                        height: 1.1,
+                                    ],
+                                  ),
+
+                                  const SizedBox(height: 4),
+
+                                  // 2. BOTTOM 2-COLUMN SECTION: Column 1 (Makkah, Madinah, Seats Left) | Column 2 (Compact Price Block)
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      // COLUMN 1: Makkah, Madinah, Seats Left with Spacing
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            // Makkah Distance
+                                            Row(
+                                              children: [
+                                                const Icon(Icons.mosque_rounded,
+                                                    color: Color(0xFF4C1D95), size: 14),
+                                                const SizedBox(width: 4),
+                                                const Text(
+                                                  'Makkah: ',
+                                                  style: TextStyle(
+                                                    color: Color(0xFF64748B),
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  child: Text(
+                                                    makkahDistance,
+                                                    style: const TextStyle(
+                                                      color: Color(0xFF0F172A),
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w800,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+
+                                            const SizedBox(height: 3.5),
+
+                                            // Madinah Distance
+                                            Row(
+                                              children: [
+                                                const Icon(Icons.mosque_outlined,
+                                                    color: Color(0xFF047857), size: 14),
+                                                const SizedBox(width: 4),
+                                                const Text(
+                                                  'Madinah: ',
+                                                  style: TextStyle(
+                                                    color: Color(0xFF64748B),
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  child: Text(
+                                                    madinahDistance,
+                                                    style: const TextStyle(
+                                                      color: Color(0xFF047857),
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w800,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+
+                                            const SizedBox(height: 5),
+
+                                            // Seats Left Badge
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 7, vertical: 2.5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFDCFCE7), // Soft Light Mint Green
+                                                borderRadius: BorderRadius.circular(12),
+                                              ),
+                                              child: Text(
+                                                'Seats Left: $seatsLeft',
+                                                style: const TextStyle(
+                                                  color: Color(0xFF15803D), // Dark Green
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+
+                                      const SizedBox(width: 6),
+
+                                      // COLUMN 2: Price Text Block
+                                      Column(
+                                        mainAxisAlignment: MainAxisAlignment.end,
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              formattedPrice,
+                                              textAlign: TextAlign.right,
+                                              style: const TextStyle(
+                                                color: Color(0xFF0F172A),
+                                                fontSize: 24.5,
+                                                fontWeight: FontWeight.w900,
+                                                letterSpacing: -0.5,
+                                                height: 1.1,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 1),
+                                          const Text(
+                                            'per person',
+                                            textAlign: TextAlign.right,
+                                            style: TextStyle(
+                                              color: Color(0xFF64748B),
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              height: 1.1,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // WISHLIST HEART ICON AT TOP RIGHT CORNER OF PACKAGE CARD
-              Positioned(
-                top: 8,
-                right: 8,
-                child: InkWell(
-                  onTap: () {
-                    setState(() {
-                      _isFav = !_isFav;
-                    });
-                    if (widget.onFavoriteTap != null) {
-                      widget.onFavoriteTap!();
-                    }
-                  },
-                  borderRadius: BorderRadius.circular(20),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4.0),
-                    child: Icon(
-                      _isFav
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      color: _isFav
-                          ? const Color(0xFFE11D48)
-                          : const Color(0xFF0F172A),
-                      size: 20,
                     ),
-                  ),
+
+                    // WISHLIST HEART ICON AT TOP RIGHT CORNER OF PACKAGE CARD
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: InkWell(
+                        onTap: _handleHeartTap,
+                        borderRadius: BorderRadius.circular(20),
+                        child: Padding(
+                          padding: const EdgeInsets.all(4.0),
+                          child: Icon(
+                            _isFav
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            color: _isFav
+                                ? const Color(0xFFE11D48)
+                                : const Color(0xFF0F172A),
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
     ),
-  ),
-),
-);
-}
+    );
+  }
 }

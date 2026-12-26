@@ -1,21 +1,27 @@
 import 'package:flutter/material.dart';
 import '../../widgets/animated_touch_card.dart';
 
-/// Today's Task Panel with Dark Header & Watermark Sub-Cards
+/// Today's Task Panel with Dark Header & Watermark Sub-Card (Call-backs Only)
 class TodaysTaskBannerCard extends StatelessWidget {
   final VoidCallback? onCallbacksTap;
   final VoidCallback? onActionDocsTap;
   final VoidCallback? onPaymentDueTap;
+  final int callbacksCount;
+  final bool hasDataArrived;
 
   const TodaysTaskBannerCard({
     super.key,
     this.onCallbacksTap,
     this.onActionDocsTap,
     this.onPaymentDueTap,
+    this.callbacksCount = 12,
+    this.hasDataArrived = true,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (!hasDataArrived) return const SizedBox.shrink();
+
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -75,7 +81,7 @@ class TodaysTaskBannerCard extends StatelessWidget {
                       const Text(
                         "Today's Tasks",
                         style: TextStyle(
-                          color: Colors.white, // Dark Header with White Text
+                          color: Colors.white,
                           fontSize: 14.5,
                           fontWeight: FontWeight.bold,
                           letterSpacing: 0.2,
@@ -86,7 +92,7 @@ class TodaysTaskBannerCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
 
-                // Total Tasks Count Pill Badge
+                // Scheduled Call-backs Pill Badge
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
@@ -96,9 +102,9 @@ class TodaysTaskBannerCard extends StatelessWidget {
                     border: Border.all(
                         color: Colors.white.withValues(alpha: 0.35)),
                   ),
-                  child: const Text(
-                    '20 Total',
-                    style: TextStyle(
+                  child: Text(
+                    '$callbacksCount Scheduled',
+                    style: const TextStyle(
                       color: Colors.white,
                       fontSize: 10.5,
                       fontWeight: FontWeight.bold,
@@ -111,58 +117,17 @@ class TodaysTaskBannerCard extends StatelessWidget {
 
           const SizedBox(height: 8),
 
-          // 3 Sub-Task Cards with Text Above Numbers & Watermark Icons
-          Row(
-            children: [
-              // Sub-task 1: Call-backs
-              Expanded(
-                child: _TaskSubItemCard(
-                  title: 'Call-backs',
-                  count: '12',
-                  icon: Icons.phone_rounded,
-                  iconColor: const Color(0xFF16A34A),
-                  bgColor: const Color(0xFFF0FDF4),
-                  borderColor: const Color(0xFFBBF7D0),
-                  badgeColor: const Color(0xFFDCFCE7),
-                  badgeTextColor: const Color(0xFF15803D),
-                  onTap: onCallbacksTap,
-                ),
-              ),
-
-              const SizedBox(width: 6),
-
-              // Sub-task 2: Action Docs
-              Expanded(
-                child: _TaskSubItemCard(
-                  title: 'Action Docs',
-                  count: '5',
-                  icon: Icons.assignment_outlined,
-                  iconColor: const Color(0xFF2563EB),
-                  bgColor: const Color(0xFFEFF6FF),
-                  borderColor: const Color(0xFFBFDBFE),
-                  badgeColor: const Color(0xFFDBEAFE),
-                  badgeTextColor: const Color(0xFF1D4ED8),
-                  onTap: onActionDocsTap,
-                ),
-              ),
-
-              const SizedBox(width: 6),
-
-              // Sub-task 3: Payment Due
-              Expanded(
-                child: _TaskSubItemCard(
-                  title: 'Payment Due',
-                  count: '3',
-                  icon: Icons.monetization_on_rounded,
-                  iconColor: const Color(0xFFD97706),
-                  bgColor: const Color(0xFFFFFBEB),
-                  borderColor: const Color(0xFFFDE68A),
-                  badgeColor: const Color(0xFFFEF3C7),
-                  badgeTextColor: const Color(0xFFB45309),
-                  onTap: onPaymentDueTap,
-                ),
-              ),
-            ],
+          // Single Sub-task Card: Call-backs ONLY
+          _TaskSubItemCard(
+            title: 'Call-backs',
+            count: '$callbacksCount',
+            icon: Icons.phone_rounded,
+            iconColor: const Color(0xFF16A34A),
+            bgColor: const Color(0xFFF0FDF4),
+            borderColor: const Color(0xFFBBF7D0),
+            badgeColor: const Color(0xFFDCFCE7),
+            badgeTextColor: const Color(0xFF15803D),
+            onTap: onCallbacksTap,
           ),
         ],
       ),

@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import '../pilgrim/screens/package_detail_screen.dart';
+import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import 'agency_banner_card.dart';
 import 'package_comparison_ai_sheet.dart';
+
+typedef JsonMap = Map<String, dynamic>;
 
 class ChatMessage {
   final String sender; // 'ai' or 'user'
   final String text;
-  final List<Map<String, dynamic>>? recommendedPackages;
+  final List<JsonMap>? recommendedPackages;
   final String? filterQuery;
   final DateTime timestamp;
 
@@ -20,7 +24,7 @@ class ChatMessage {
 }
 
 class PackageAiBotSheet extends StatefulWidget {
-  final List<Map<String, dynamic>> packagesList;
+  final List<JsonMap> packagesList;
   final Function(String query, int categoryIndex)? onApplyFilter;
 
   const PackageAiBotSheet({
@@ -30,10 +34,10 @@ class PackageAiBotSheet extends StatefulWidget {
   });
 
   static void show(
-    BuildContext context, {
-    required List<Map<String, dynamic>> packagesList,
-    Function(String query, int categoryIndex)? onApplyFilter,
-  }) {
+      BuildContext context, {
+        required List<JsonMap> packagesList,
+        Function(String query, int categoryIndex)? onApplyFilter,
+      }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -52,50 +56,18 @@ class PackageAiBotSheet extends StatefulWidget {
 class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final List<ChatMessage> _messages = [];
-  bool _isTyping = false;
+  final List<ChatMessage> _messages = <ChatMessage>[];
 
-  final List<Map<String, dynamic>> _quickPrompts = [
-    {
-      'label': '💰 Under ₹60,000',
-      'query': 'under 60000',
-    },
-    {
-      'label': '✈ Departs Mumbai',
-      'query': 'mumbai',
-    },
-    {
-      'label': '👨‍👩‍👧‍👦 Family Friendly',
-      'query': 'family',
-    },
-    {
-      'label': '🕌 5 Nights Makkah',
-      'query': '5 nights makkah',
-    },
-    {
-      'label': '⚖ Compare Packages',
-      'query': 'compare',
-    },
-    {
-      'label': '🍱 Meals & Taif Ziyarat',
-      'query': 'ziyarat meals',
-    },
-  ];
+  List<JsonMap> _livePackages = <JsonMap>[];
+  bool _isLoadingLive = true;
+  bool _isTyping = false;
 
   @override
   void initState() {
     super.initState();
+    _livePackages = _filterEligibleLive(widget.packagesList);
     _loadInitialGreeting();
-  }
-
-  void _loadInitialGreeting() {
-    _messages.add(
-      ChatMessage(
-        sender: 'ai',
-        text:
-            'Assalamu Alaikum! 🕋 I am your UmrahGo AI Package Assistant.\n\nTell me your budget, preferred departure city, or number of pilgrims, and I will recommend the perfect package for your sacred journey!',
-      ),
-    );
+    _fetchFreshLiveCatalog();
   }
 
   @override
@@ -103,6 +75,179 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  Future<void> _fetchFreshLiveCatalog() async {
+    final rawLive = await ApiService.fetchPackages(forcePublicMarketplace: true);
+    if (!mounted) return;
+
+    final List<JsonMap> fetched = <JsonMap>[];
+    for (final item in rawLive) {
+      if (item is Map) {
+        fetched.add(JsonMap.from(item));
+      }
+    }
+    final eligible = _filterEligibleLive(fetched);
+
+    setState(() {
+      if (eligible.isNotEmpty || _livePackages.isEmpty) {
+        _livePackages = eligible;
+      }
+      _isLoadingLive = false;
+    });
+  }
+
+  List<JsonMap> _filterEligibleLive(List<JsonMap> list) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    return list.where((p) {
+      final status = (p['package_status'] ?? p['status'] ?? 'Published')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if (status == 'draft' ||
+          status == 'unpublished' ||
+          status == 'expired' ||
+          status == 'soldout') {
+        return false;
+      }
+
+      if (p.containsKey('available_seats') ||
+          p.containsKey('availableSeats') ||
+          p.containsKey('availableSeatsCount')) {
+        if (_parseSeats(p) <= 0) return false;
+      }
+
+      final rawDep =
+      (p['dept_date'] ?? p['departure_date'] ?? p['departureDate'] ?? '')
+          .toString()
+          .trim();
+      if (rawDep.isNotEmpty && rawDep.toLowerCase() != 'null') {
+        final parsed = DateTime.tryParse(
+            rawDep.length >= 10 ? rawDep.substring(0, 10) : rawDep);
+        if (parsed != null) {
+          final depDay = DateTime(parsed.year, parsed.month, parsed.day);
+          if (depDay.isBefore(today)) return false;
+        }
+      }
+      return true;
+    }).toList();
+  }
+
+  String _resolveTitle(JsonMap p) =>
+      (p['pkg_name'] ?? p['title'] ?? p['package_name'] ?? 'Umrah Package')
+          .toString()
+          .trim();
+
+  String _resolveCategory(JsonMap p) =>
+      (p['pkg_cat'] ?? p['category'] ?? '').toString().trim();
+
+  String _resolveCity(JsonMap p) =>
+      (p['dept_city'] ?? p['departure_city'] ?? p['departureCity'] ?? '')
+          .toString()
+          .trim();
+
+  String _resolveAgencyName(JsonMap p) =>
+      (p['agency_name'] ??
+          p['agencyName'] ??
+          (p['agency'] is Map ? p['agency']['agency_name'] : null) ??
+          'Verified Partner')
+          .toString()
+          .trim();
+
+  String _resolveAgencyCity(JsonMap p) =>
+      (p['agency_city'] ??
+          (p['agency'] is Map ? p['agency']['city'] : null) ??
+          _resolveCity(p))
+          .toString()
+          .trim();
+
+  String? _resolveAgencyLogo(JsonMap p) {
+    final raw = p['agency_logo_url'] ??
+        p['agency_logo'] ??
+        p['logo_url'] ??
+        p['logo'] ??
+        (p['agency'] is Map
+            ? (p['agency']['agency_logo_url'] ??
+            p['agency']['agency_logo'] ??
+            p['agency']['logo_url'] ??
+            p['agency']['logo'])
+            : null);
+    final clean = (raw ?? '').toString().trim();
+    if (clean.isEmpty || clean.startsWith('VERIFIED_PURGED')) return null;
+    return clean;
+  }
+
+  double _parsePrice(JsonMap p) {
+    final raw = p['package_price'] ?? p['price'];
+    if (raw == null) return 0;
+    if (raw is num) return raw.toDouble();
+    return double.tryParse(raw.toString().replaceAll(RegExp(r'[^0-9.]'), '')) ??
+        0;
+  }
+
+  int _parseDuration(JsonMap p) {
+    final raw = p['trip_duration'] ?? p['duration_days'] ?? p['duration'];
+    return int.tryParse(
+        (raw ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '')) ??
+        0;
+  }
+
+  int _parseSeats(JsonMap p) {
+    final raw =
+        p['available_seats'] ?? p['availableSeats'] ?? p['availableSeatsCount'];
+    return int.tryParse(
+        (raw ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '')) ??
+        0;
+  }
+
+  int _parseMakkahNights(JsonMap p) {
+    final raw = p['makkah_nights'] ?? p['makkahNights'] ?? '';
+    return int.tryParse(raw.toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+  }
+
+  String _formatINR(double amount) {
+    if (amount <= 0) return 'On Request';
+    final digits = amount.round().toString();
+    if (digits.length <= 3) return '₹$digits';
+    final lastThree = digits.substring(digits.length - 3);
+    String rest = digits.substring(0, digits.length - 3);
+    String out = '';
+    while (rest.length > 2) {
+      out = ',${rest.substring(rest.length - 2)}$out';
+      rest = rest.substring(0, rest.length - 2);
+    }
+    return '₹$rest$out,$lastThree';
+  }
+
+  List<Map<String, String>> _buildDynamicQuickPrompts() {
+    final cities = _livePackages
+        .map(_resolveCity)
+        .where((c) => c.isNotEmpty)
+        .toSet()
+        .take(2)
+        .toList();
+
+    return <Map<String, String>>[
+      {'label': '💰 Best Budget', 'query': 'budget'},
+      for (final city in cities)
+        {'label': '✈ Departs $city', 'query': city.toLowerCase()},
+      {'label': '👨‍👩‍👧‍👦 Family / Group', 'query': 'family'},
+      {'label': '⚖ Compare Live', 'query': 'compare'},
+      {'label': '🍱 Meals & Inclusions', 'query': 'meals'},
+    ];
+  }
+
+  void _loadInitialGreeting() {
+    _messages.add(
+      ChatMessage(
+        sender: 'ai',
+        text:
+        'Assalamu Alaikum! 🕋 I am your UmrahaGo AI Package Assistant.\n\n'
+            'Ask me about your budget, departure city, group size, or meals—I search only our live, bookable packages.',
+      ),
+    );
   }
 
   void _scrollToBottom() {
@@ -128,93 +273,126 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
     });
     _scrollToBottom();
 
-    // Process AI response with slight realistic delay
-    Future.delayed(const Duration(milliseconds: 800), () {
+    Future.delayed(const Duration(milliseconds: 450), () {
       if (!mounted) return;
+
+      final catalog = _livePackages;
+      if (catalog.isEmpty) {
+        setState(() {
+          _isTyping = false;
+          _messages.add(
+            ChatMessage(
+              sender: 'ai',
+              text:
+              'There are currently no live published packages with available seats. Please pull to refresh or check back shortly.',
+            ),
+          );
+        });
+        _scrollToBottom();
+        return;
+      }
 
       final searchTerm = (customQuery ?? queryText).toLowerCase();
       String responseText = '';
-      List<Map<String, dynamic>> matches = [];
+      List<JsonMap> matches = <JsonMap>[];
       String? filterToApply;
 
-      if (searchTerm.contains('under 60') ||
-          searchTerm.contains('cheap') ||
+      final budgetMatch =
+      RegExp(r'(\d+)\s*(k)?').firstMatch(searchTerm.replaceAll(',', ''));
+      final isBudgetQuery = searchTerm.contains('under') ||
           searchTerm.contains('budget') ||
-          searchTerm.contains('60000') ||
-          searchTerm.contains('economy')) {
-        matches = widget.packagesList.where((p) {
-          final priceStr = (p['price'] ?? '')
-              .toString()
-              .replaceAll('₹', '')
-              .replaceAll(',', '');
-          final priceVal = int.tryParse(priceStr) ?? 999999;
-          return priceVal <= 60000;
-        }).toList();
+          searchTerm.contains('cheap') ||
+          searchTerm.contains('affordable') ||
+          searchTerm.contains('economy');
 
-        responseText = matches.isNotEmpty
-            ? '✨ Found ${matches.length} affordable package(s) under ₹60,000 with complete meals and hotel stays:'
-            : 'I checked our live catalog! Here are our best value economy options:';
-        filterToApply = 'under 60k';
-      } else if (searchTerm.contains('mumbai')) {
-        matches = widget.packagesList
-            .where((p) =>
-                (p['departureCity'] ?? '').toString().toLowerCase() == 'mumbai')
-            .toList();
-        responseText =
-            '📍 Here are the packages departing directly from **Mumbai**:';
-        filterToApply = 'mumbai';
-      } else if (searchTerm.contains('family') || searchTerm.contains('group')) {
-        matches = widget.packagesList.where((p) {
-          final seats =
-              int.tryParse((p['availableSeatsCount'] ?? '0').toString()) ?? 0;
-          return seats >= 12;
-        }).toList();
-        responseText =
-            '👨‍👩‍👧‍👦 For family & group bookings, these packages have 12+ seats available with spacious transport:';
-      } else if (searchTerm.contains('5 nights') ||
-          searchTerm.contains('makkah')) {
-        matches = widget.packagesList
-            .where((p) =>
-                (p['makkahNights'] ?? '').toString().contains('5 Nights'))
-            .toList();
-        responseText =
-            '🕌 Here are top packages offering **5 Full Nights in Makkah** close to Masjid Al-Haram:';
+      if (isBudgetQuery) {
+        final sortedByPrice = List<JsonMap>.from(catalog)
+          ..sort((a, b) => _parsePrice(a).compareTo(_parsePrice(b)));
+
+        if (budgetMatch != null) {
+          double limit = double.tryParse(budgetMatch.group(1)!) ?? 0;
+          if (budgetMatch.group(2) == 'k') limit *= 1000;
+          matches = sortedByPrice
+              .where((p) => _parsePrice(p) > 0 && _parsePrice(p) <= limit)
+              .toList();
+          responseText = matches.isNotEmpty
+              ? 'Found ${matches.length} live package(s) under ${_formatINR(limit)}:'
+              : 'No live packages found under ${_formatINR(limit)}. Here are the lowest-priced live options right now:';
+          if (matches.isEmpty) matches = sortedByPrice.take(3).toList();
+        } else {
+          matches = sortedByPrice.take(3).toList();
+          responseText =
+          'Here are the lowest-priced live packages currently available:';
+        }
       } else if (searchTerm.contains('compare')) {
-        matches = widget.packagesList.take(3).toList();
+        matches = catalog.take(3).toList();
+        final lines = matches.map((p) {
+          final name = _resolveTitle(p);
+          final price = _formatINR(_parsePrice(p));
+          final city = _resolveCity(p);
+          final dur = _parseDuration(p);
+          final durText = dur > 0 ? '${dur}D' : '';
+          return '• $name ($city${durText.isNotEmpty ? " • $durText" : ""}) — $price';
+        }).join('\n');
+
         responseText =
-            '⚖ **AI Package Comparison Matrix Ready!**\n\n'
-            '• **Economy**: ₹48,999 (3 Nights Makkah + 3 Madinah, Shared Bus)\n'
-            '• **Standard (AI Recommended Winner 🏆)**: ₹54,500 (4 Nights Makkah + 4 Madinah, Private Transport)\n'
-            '• **Premium**: ₹1,19,999 (5 Nights Makkah + 5 Madinah, Luxury 5-Star Stay)\n\n'
-            'Tap below to open the interactive Side-by-Side Comparison Sheet:';
+        'Live Comparison Preview (${matches.length} of ${catalog.length} live packages):\n\n'
+            '$lines\n\n'
+            'Tap below to open the side-by-side AI Comparison Matrix:';
         filterToApply = 'compare_action';
+      } else if (searchTerm.contains('family') ||
+          searchTerm.contains('group')) {
+        matches = catalog.where((p) => _parseSeats(p) >= 10).toList()
+          ..sort((a, b) => _parseSeats(b).compareTo(_parseSeats(a)));
+        responseText = matches.isNotEmpty
+            ? 'For families & groups, these ${matches.length} live package(s) have 10+ seats open:'
+            : 'Here are our live packages sorted by the most available seats:';
+        if (matches.isEmpty) {
+          matches = List<JsonMap>.from(catalog)
+            ..sort((a, b) => _parseSeats(b).compareTo(_parseSeats(a)));
+          matches = matches.take(3).toList();
+        }
+      } else if (searchTerm.contains('makkah') || searchTerm.contains('night')) {
+        matches = List<JsonMap>.from(catalog)
+          ..sort((a, b) => _parseMakkahNights(b).compareTo(_parseMakkahNights(a)));
+        matches = matches.take(3).toList();
+        responseText =
+        'Here are live packages offering the longest stays in Makkah:';
       } else if (searchTerm.contains('ziyarat') ||
           searchTerm.contains('meal') ||
-          searchTerm.contains('include')) {
-        matches = widget.packagesList.take(2).toList();
+          searchTerm.contains('include') ||
+          searchTerm.contains('transport')) {
+        matches = catalog.take(3).toList();
+        final details = matches.map((p) {
+          final meal =
+          (p['meals_plan'] ?? p['meals'] ?? 'Check details').toString();
+          final trans =
+          (p['transport_type'] ?? p['transport'] ?? 'Check details')
+              .toString();
+          return '• ${_resolveTitle(p)}: $meal | $trans';
+        }).join('\n');
         responseText =
-            '🍱 **Yes! All packages include:**\n'
-            '• 3 Daily Buffet Meals & Unlimited Zamzam Water\n'
-            '• Guided Ziyarat Tours in Makkah (Cave Hira, Jabal Al-Nour) & Madinah (Masjid Quba, Uhud)\n'
-            '• Free Complimentary Taif Day Excursion!';
+        'Live inclusions across our current packages:\n\n$details';
       } else {
-        // Generic smart keyword search
-        matches = widget.packagesList.where((p) {
-          final title = (p['title'] ?? '').toString().toLowerCase();
-          final city = (p['departureCity'] ?? '').toString().toLowerCase();
-          final category = (p['category'] ?? '').toString().toLowerCase();
-          return title.contains(searchTerm) ||
-              city.contains(searchTerm) ||
-              category.contains(searchTerm);
+        matches = catalog.where((p) {
+          final haystack = [
+            _resolveTitle(p),
+            _resolveCity(p),
+            _resolveCategory(p),
+            _resolveAgencyName(p),
+            (p['makkah_hotel'] ?? '').toString(),
+            (p['madinah_hotel'] ?? '').toString(),
+          ].join(' ').toLowerCase();
+          return haystack.contains(searchTerm);
         }).toList();
 
         if (matches.isNotEmpty) {
           responseText =
-              '🔍 Here are the packages matching "$queryText":';
+          'Found ${matches.length} live package(s) matching "$queryText":';
         } else {
-          matches = widget.packagesList.take(2).toList();
+          matches = catalog.take(3).toList();
           responseText =
-              'I searched for "$queryText". Here are our top featured Umrah packages for you to explore:';
+          'No exact match for "$queryText". Here are our current live packages to explore:';
         }
       }
 
@@ -242,8 +420,7 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    final height = mediaQuery.size.height * 0.85;
+    final height = MediaQuery.of(context).size.height * 0.86;
 
     return Container(
       height: height,
@@ -253,12 +430,8 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
       ),
       child: Column(
         children: [
-          // Header Bar
           _buildHeader(context),
-
           const Divider(height: 1, color: AppColors.borderLight),
-
-          // Messages List
           Expanded(
             child: ListView.builder(
               controller: _scrollController,
@@ -272,11 +445,7 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
               },
             ),
           ),
-
-          // Quick Prompt Chips
           _buildQuickPrompts(),
-
-          // Input Bar
           _buildInputBar(),
         ],
       ),
@@ -284,6 +453,10 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
   }
 
   Widget _buildHeader(BuildContext context) {
+    final statusLabel = _isLoadingLive
+        ? 'Syncing live packages...'
+        : '${_livePackages.length} Live Packages • Online';
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: const BoxDecoration(
@@ -292,7 +465,6 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
       ),
       child: Row(
         children: [
-          // AI Avatar Icon
           Container(
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
@@ -304,7 +476,7 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
               borderRadius: BorderRadius.circular(12),
               boxShadow: [
                 BoxShadow(
-                  color: AppColors.primary.withOpacity(0.25),
+                  color: AppColors.primary.withValues(alpha: 0.25),
                   blurRadius: 8,
                   offset: const Offset(0, 3),
                 ),
@@ -314,7 +486,7 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
               'assets/images/bot.png',
               width: 22,
               height: 22,
-              errorBuilder: (context, error, stackTrace) => const Icon(
+              errorBuilder: (_, __, ___) => const Icon(
                 Icons.auto_awesome_rounded,
                 color: AppColors.royalGold,
                 size: 20,
@@ -322,23 +494,24 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
             ),
           ),
           const SizedBox(width: 12),
-
-          // Title & Online Status
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: const [
-                    Text(
-                      'UmrahGo AI Assistant',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textPrimary,
+                const Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'UmrahaGo AI Assistant',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    SizedBox(width: 6),
+                    SizedBox(width: 4),
                     Icon(
                       Icons.verified_rounded,
                       color: AppColors.emerald,
@@ -352,18 +525,23 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
                     Container(
                       width: 7,
                       height: 7,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF10B981),
+                      decoration: BoxDecoration(
+                        color: _isLoadingLive
+                            ? const Color(0xFFD97706)
+                            : const Color(0xFF10B981),
                         shape: BoxShape.circle,
                       ),
                     ),
                     const SizedBox(width: 5),
-                    const Text(
-                      'Package Finder & Advisor • Online',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: AppColors.textSecondary,
-                        fontWeight: FontWeight.w500,
+                    Expanded(
+                      child: Text(
+                        statusLabel,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
@@ -371,17 +549,15 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
               ],
             ),
           ),
-
-          // Reset Chat Button
           IconButton(
-            icon: const Icon(Icons.refresh_rounded, color: AppColors.textSecondary, size: 20),
+            icon: const Icon(Icons.refresh_rounded,
+                color: AppColors.textSecondary, size: 20),
             tooltip: 'Clear Chat',
             onPressed: _resetChat,
           ),
-
-          // Close Button
           IconButton(
-            icon: const Icon(Icons.close_rounded, color: AppColors.textSecondary, size: 22),
+            icon: const Icon(Icons.close_rounded,
+                color: AppColors.textSecondary, size: 22),
             onPressed: () => Navigator.pop(context),
           ),
         ],
@@ -395,7 +571,8 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(
-        mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment:
+        isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!isUser) ...[
@@ -413,14 +590,14 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
             ),
             const SizedBox(width: 8),
           ],
-
           Flexible(
             child: Column(
               crossAxisAlignment:
-                  isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: isUser ? AppColors.primary : AppColors.surface,
                     borderRadius: BorderRadius.only(
@@ -434,7 +611,7 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.03),
+                        color: Colors.black.withValues(alpha: 0.03),
                         blurRadius: 6,
                         offset: const Offset(0, 2),
                       ),
@@ -449,8 +626,6 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
                     ),
                   ),
                 ),
-
-                // Interactive AI Comparison Trigger Button
                 if (!isUser && msg.filterQuery == 'compare_action') ...[
                   const SizedBox(height: 10),
                   ElevatedButton.icon(
@@ -458,53 +633,56 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
                       Navigator.pop(context);
                       PackageComparisonAiSheet.show(
                         context,
-                        packagesList: widget.packagesList,
+                        packagesList: _livePackages,
                       );
                     },
                     icon: const Icon(Icons.balance_rounded, size: 16),
                     label: const Text(
-                      'Open AI Comparison Matrix & Winner',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      'Open Live Comparison Matrix',
+                      style:
+                      TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.royalGold,
                       foregroundColor: AppColors.primary,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
                     ),
                   ),
                 ],
-
-                // Recommended Package Cards inside AI response
                 if (!isUser && msg.recommendedPackages != null) ...[
                   const SizedBox(height: 10),
                   ...msg.recommendedPackages!.map(
-                    (pkg) => _buildMiniPackageCard(pkg),
+                        (pkg) => _buildMiniPackageCard(pkg),
                   ),
                 ],
               ],
             ),
           ),
-
           if (isUser) const SizedBox(width: 8),
         ],
       ),
     );
   }
 
-  Widget _buildMiniPackageCard(Map<String, dynamic> item) {
+  Widget _buildMiniPackageCard(JsonMap item) {
+    final city = _resolveCity(item);
+    final price = _formatINR(_parsePrice(item));
+    final seats = _parseSeats(item);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFD1E7D5)),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withOpacity(0.06),
+            color: AppColors.primary.withValues(alpha: 0.06),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),
@@ -512,31 +690,24 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
       ),
       child: Row(
         children: [
-          // Image
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: SizedBox(
-              width: 60,
-              height: 60,
-              child: Image.network(
-                (item['imageUrl'] ?? '').toString(),
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => Container(
-                  color: AppColors.primary,
-                  child: const Icon(Icons.mosque, color: Colors.white, size: 24),
-                ),
-              ),
+          SizedBox(
+            width: 68,
+            height: 68,
+            child: AgencyBannerCard(
+              agencyName: _resolveAgencyName(item),
+              agencyCity: _resolveAgencyCity(item),
+              agencyLogoUrl: _resolveAgencyLogo(item),
+              compact: true,
+              borderRadius: BorderRadius.circular(10),
             ),
           ),
           const SizedBox(width: 10),
-
-          // Title & Details
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  (item['title'] ?? '').toString(),
+                  _resolveTitle(item),
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 12.5,
@@ -547,44 +718,42 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${item['departureCity'] ?? 'Mumbai'} • ${item['price'] ?? ''}',
+                  city.isNotEmpty ? '$city • $price' : price,
                   style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
                     color: AppColors.primary,
                   ),
                 ),
                 const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppColors.islamicMist,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        'Seats: ${item['availableSeatsCount'] ?? '10'}',
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.secondary,
-                        ),
-                      ),
+                Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.islamicMist,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '$seats seats left',
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.secondary,
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),
           ),
-
-          // View Details Action
           ElevatedButton(
             onPressed: () {
-              Navigator.pop(context); // Close bottom sheet
+              Navigator.pop(context);
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (context) => PackageDetailScreen(packageItem: item),
+                  builder: (context) => PackageDetailScreen(
+                    packageItem: item,
+                    allPackagesList: _livePackages,
+                  ),
                 ),
               );
             },
@@ -633,9 +802,9 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppColors.borderLight),
             ),
-            child: Row(
+            child: const Row(
               mainAxisSize: MainAxisSize.min,
-              children: const [
+              children: [
                 SizedBox(
                   width: 12,
                   height: 12,
@@ -646,7 +815,7 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
                 ),
                 SizedBox(width: 8),
                 Text(
-                  'AI Bot is finding packages...',
+                  'Searching live packages...',
                   style: TextStyle(
                     fontSize: 12,
                     color: AppColors.textSecondary,
@@ -662,20 +831,21 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
   }
 
   Widget _buildQuickPrompts() {
+    final prompts = _buildDynamicQuickPrompts();
     return Container(
-      height: 42,
+      height: 44,
       color: AppColors.surface,
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        itemCount: _quickPrompts.length,
+        itemCount: prompts.length,
         itemBuilder: (context, index) {
-          final prompt = _quickPrompts[index];
+          final prompt = prompts[index];
           return Padding(
             padding: const EdgeInsets.only(right: 6),
             child: ActionChip(
               label: Text(
-                prompt['label'] as String,
+                prompt['label']!,
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -686,8 +856,8 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
               side: const BorderSide(color: Color(0xFFB8E2CB)),
               onPressed: () {
                 _handleUserQuery(
-                  prompt['label'] as String,
-                  customQuery: prompt['query'] as String,
+                  prompt['label']!,
+                  customQuery: prompt['query'],
                 );
               },
             ),
@@ -714,8 +884,9 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
           Expanded(
             child: TextField(
               controller: _messageController,
-              onSubmitted: (val) => _handleUserQuery(val),
-              style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+              onSubmitted: _handleUserQuery,
+              style:
+              const TextStyle(fontSize: 13, color: AppColors.textPrimary),
               decoration: InputDecoration(
                 hintText: 'Ask AI about budget, city, seats...',
                 hintStyle: const TextStyle(
@@ -725,7 +896,7 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
                 filled: true,
                 fillColor: AppColors.background,
                 contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(24),
                   borderSide: const BorderSide(color: AppColors.borderLight),
@@ -742,8 +913,6 @@ class _PackageAiBotSheetState extends State<PackageAiBotSheet> {
             ),
           ),
           const SizedBox(width: 8),
-
-          // Send Button
           InkWell(
             onTap: () => _handleUserQuery(_messageController.text),
             borderRadius: BorderRadius.circular(24),

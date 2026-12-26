@@ -7,7 +7,6 @@ import '../models/user_role.dart';
 import '../services/api_service.dart';
 import '../widgets/crescent_mosque_logo.dart';
 import '../widgets/app_buttons.dart';
-import '../widgets/three_d_dual_color_button.dart';
 import '../agent/screens/agent_registration_screen.dart';
 import 'main_navigation_screen.dart';
 
@@ -31,17 +30,21 @@ class _LoginScreenState extends State<LoginScreen>
   final _fullNameController = TextEditingController();
   final _agencyNameController = TextEditingController();
 
-  // OTP Login State Variables
+  // OTP Login State Variables (6 Digits)
   bool _isOtpSent = false;
   final _otp1Controller = TextEditingController();
   final _otp2Controller = TextEditingController();
   final _otp3Controller = TextEditingController();
   final _otp4Controller = TextEditingController();
+  final _otp5Controller = TextEditingController();
+  final _otp6Controller = TextEditingController();
 
   final _otp1FocusNode = FocusNode();
   final _otp2FocusNode = FocusNode();
   final _otp3FocusNode = FocusNode();
   final _otp4FocusNode = FocusNode();
+  final _otp5FocusNode = FocusNode();
+  final _otp6FocusNode = FocusNode();
 
   // Registration Specific Controllers
   final _firstNameController = TextEditingController();
@@ -829,10 +832,14 @@ class _LoginScreenState extends State<LoginScreen>
     _otp2Controller.dispose();
     _otp3Controller.dispose();
     _otp4Controller.dispose();
+    _otp5Controller.dispose();
+    _otp6Controller.dispose();
     _otp1FocusNode.dispose();
     _otp2FocusNode.dispose();
     _otp3FocusNode.dispose();
     _otp4FocusNode.dispose();
+    _otp5FocusNode.dispose();
+    _otp6FocusNode.dispose();
     super.dispose();
   }
 
@@ -1627,6 +1634,8 @@ class _LoginScreenState extends State<LoginScreen>
         _otp2Controller.text = '2';
         _otp3Controller.text = '3';
         _otp4Controller.text = '4';
+        _otp5Controller.text = '5';
+        _otp6Controller.text = '6';
         _isOtpSent = true;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1634,7 +1643,7 @@ class _LoginScreenState extends State<LoginScreen>
           backgroundColor: const Color(0xFF064E3B),
           duration: const Duration(seconds: 4),
           content: Text(
-            '📲 OTP sent to ${_mobileEmailController.text}! Default OTP is 1234',
+            '📲 OTP sent to ${_mobileEmailController.text}! Default OTP is 123456',
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
           ),
         ),
@@ -1644,12 +1653,12 @@ class _LoginScreenState extends State<LoginScreen>
 
   Future<void> _verifyOtpAndLogin() async {
     final enteredOtp =
-        '${_otp1Controller.text}${_otp2Controller.text}${_otp3Controller.text}${_otp4Controller.text}';
-    if (enteredOtp.length < 4) {
+        '${_otp1Controller.text}${_otp2Controller.text}${_otp3Controller.text}${_otp4Controller.text}${_otp5Controller.text}${_otp6Controller.text}';
+    if (enteredOtp.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           backgroundColor: Color(0xFFDC2626),
-          content: Text('Please enter 4-digit OTP',
+          content: Text('Please enter 6-digit OTP',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
         ),
       );
@@ -1694,8 +1703,8 @@ class _LoginScreenState extends State<LoginScreen>
     required FocusNode? prevFocusNode,
   }) {
     return SizedBox(
-      width: 52,
-      height: 52,
+      width: 44,
+      height: 48,
       child: TextFormField(
         controller: controller,
         focusNode: focusNode,
@@ -2199,7 +2208,7 @@ class _LoginScreenState extends State<LoginScreen>
                                                     color: Color(0xFFB45309)),
                                                 SizedBox(width: 6),
                                                 Text(
-                                                  'Default Test OTP: 1234',
+                                                  'Default Test OTP: 123456',
                                                   style: TextStyle(
                                                     color: Color(0xFFB45309),
                                                     fontSize: 12,
@@ -2211,7 +2220,7 @@ class _LoginScreenState extends State<LoginScreen>
                                           ),
                                           const SizedBox(height: 16),
 
-                                          // 4-Digit Pin Input Row
+                                          // 6-Digit Pin Input Row
                                           Row(
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceEvenly,
@@ -2237,8 +2246,20 @@ class _LoginScreenState extends State<LoginScreen>
                                               _buildOtpDigitBox(
                                                 controller: _otp4Controller,
                                                 focusNode: _otp4FocusNode,
-                                                nextFocusNode: null,
+                                                nextFocusNode: _otp5FocusNode,
                                                 prevFocusNode: _otp3FocusNode,
+                                              ),
+                                              _buildOtpDigitBox(
+                                                controller: _otp5Controller,
+                                                focusNode: _otp5FocusNode,
+                                                nextFocusNode: _otp6FocusNode,
+                                                prevFocusNode: _otp4FocusNode,
+                                              ),
+                                              _buildOtpDigitBox(
+                                                controller: _otp6Controller,
+                                                focusNode: _otp6FocusNode,
+                                                nextFocusNode: null,
+                                                prevFocusNode: _otp5FocusNode,
                                               ),
                                             ],
                                           ),

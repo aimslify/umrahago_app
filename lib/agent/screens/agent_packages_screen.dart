@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hugeicons/hugeicons.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/agency_banner_card.dart';
 import '../../widgets/animated_touch_card.dart';
 import '../../widgets/shimmer_loading.dart';
 import '../../widgets/umrah_app_bar.dart';
 import 'create_package_screen.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class AgentPackagesScreen extends StatefulWidget {
-  final Map<String, dynamic>? userData;
+  final JsonMap? userData;
 
   const AgentPackagesScreen({super.key, this.userData});
 
@@ -22,39 +26,102 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   bool _isLoading = true;
-  List _agentDbPackages = [];
+  int? _loggedInAgentId;
+  JsonMap? _agentProfile;
+  List<JsonMap> _agentDbPackages = <JsonMap>[];
 
   @override
   void initState() {
     super.initState();
+    _agentProfile = widget.userData;
+    _loggedInAgentId = _extractAgentId(widget.userData);
+    ApiService.agentCrmVersion.addListener(_onCrmChanged);
     _loadAgentPackages();
   }
 
   @override
+  void didUpdateWidget(covariant AgentPackagesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final incomingId = _extractAgentId(widget.userData);
+    if (incomingId != null && incomingId != _loggedInAgentId) {
+      _loggedInAgentId = incomingId;
+      _agentProfile = widget.userData;
+      _loadAgentPackages();
+    }
+  }
+
+  @override
   void dispose() {
+    ApiService.agentCrmVersion.removeListener(_onCrmChanged);
     _searchController.dispose();
     super.dispose();
   }
 
-  /// Fetches live packages owned by this logged-in Travel Agent (Published + Draft + Expired)
+  void _onCrmChanged() {
+    if (mounted) {
+      _loadAgentPackages();
+    }
+  }
+
+  int? _extractAgentId(JsonMap? data) {
+    if (data == null) return null;
+    final raw = data['agent_id'] ?? data['agency_id'] ?? data['id'];
+    final parsed = int.tryParse('${raw ?? ''}');
+    return (parsed != null && parsed > 0) ? parsed : null;
+  }
+
+  /// Strictly fetches ONLY packages created by this logged-in Travel Agent.
+  /// Also fetches the latest agency profile so agency_logo_url is always live.
   Future<void> _loadAgentPackages() async {
     setState(() => _isLoading = true);
+
+    // Ensure we have an authenticated agent session; never show public packages
+    final hasAgentToken = await ApiService.isLoggedIn(role: 'agent');
+    if (!hasAgentToken) {
+      if (!mounted) return;
+      setState(() {
+        _agentDbPackages = <JsonMap>[];
+        _isLoading = false;
+      });
+      return;
+    }
+
+    // Always fetch fresh agency profile to ensure agency_logo_url, name & city are present
+    final profile = await ApiService.fetchAgentProfile();
+    int? currentAgentId = _loggedInAgentId ??
+        _extractAgentId(widget.userData) ??
+        _extractAgentId(profile);
+
     final rawPkgs = await ApiService.fetchAgentOwnPackages();
     if (!mounted) return;
 
-    final parsed = rawPkgs
-        .whereType()
-        .map((m) => Map<String, dynamic>.from(m))
-        .toList();
+    // Strict ownership verification: keep ONLY rows matching currentAgentId
+    final List<JsonMap> strictlyOwned = <JsonMap>[];
+    for (final item in rawPkgs) {
+      final mapItem = JsonMap.from(item);
+      final pkgOwnerId =
+          int.tryParse('${mapItem['agent_id'] ?? mapItem['agency_id'] ?? 0}') ??
+              0;
+
+      if (currentAgentId != null && currentAgentId > 0) {
+        if (pkgOwnerId == currentAgentId) {
+          strictlyOwned.add(mapItem);
+        }
+      } else if (pkgOwnerId > 0) {
+        strictlyOwned.add(mapItem);
+      }
+    }
 
     setState(() {
-      _agentDbPackages = parsed;
+      _agentProfile = profile ?? widget.userData;
+      _loggedInAgentId = currentAgentId;
+      _agentDbPackages = strictlyOwned;
       _isLoading = false;
     });
   }
 
-  /// Normalizes backend status ('Published'/'Active' -> 'Active', 'Draft', 'Expired', 'SoldOut')
-  String _normalizedStatus(Map<String, dynamic> pkg) {
+  /// Normalizes backend status ('Published'/'Active' -> 'Active', 'Draft'/'Unpublished' -> 'Draft', 'Expired'/'SoldOut' -> 'Expired')
+  String _normalizedStatus(JsonMap pkg) {
     final raw = (pkg['package_status'] ?? pkg['status'] ?? 'Published')
         .toString()
         .trim();
@@ -64,29 +131,66 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     return raw;
   }
 
-  void _openCreatePackageScreen(BuildContext context,
-      {Map<String, dynamic>? existingPkg}) {
+  void _openCreatePackageScreen(
+      BuildContext context, {
+        JsonMap? existingPkg,
+        bool isDuplicate = false,
+      }) {
     Navigator.of(context)
         .push(
       MaterialPageRoute(
         builder: (context) => CreatePackageScreen(
-          userData: widget.userData,
+          userData: _agentProfile ?? widget.userData,
+          existingPackageData: existingPkg,
+          isDuplicate: isDuplicate,
         ),
       ),
     )
         .then((_) => _loadAgentPackages());
   }
 
+  Future<void> _updatePackageStatus(
+      JsonMap item,
+      String newStatus,
+      String msg,
+      ) async {
+    final pkgId = int.tryParse('${item['package_id'] ?? item['id'] ?? 0}') ?? 0;
+    if (pkgId <= 0) return;
+
+    final ok = await ApiService.updateAgentPackage(pkgId, {'status': newStatus});
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: ok ? AppColors.primary : const Color(0xFFDC2626),
+        content: Text(
+          ok
+              ? msg
+              : (ApiService.lastError.isNotEmpty
+              ? ApiService.lastError
+              : 'Could not update package status.'),
+        ),
+      ),
+    );
+    if (ok) _loadAgentPackages();
+  }
+
   @override
   Widget build(BuildContext context) {
     final double screenWidth = MediaQuery.of(context).size.width;
-    final agencyCity = (widget.userData?['city'] ?? '').toString().trim();
-    final agencyState = (widget.userData?['state'] ?? '').toString().trim();
+    final agencyCity =
+    (_agentProfile?['city'] ?? widget.userData?['city'] ?? '')
+        .toString()
+        .trim();
+    final agencyState =
+    (_agentProfile?['state'] ?? widget.userData?['state'] ?? '')
+        .toString()
+        .trim();
     final locationLabel = agencyCity.isNotEmpty
         ? '$agencyCity${agencyState.isNotEmpty ? ", $agencyState" : ""}'
-        : 'Bengaluru, India';
+        : 'Partner Portal';
 
-    // Dynamic counts from real DB rows
+    // Dynamic counts strictly from this agent's DB rows
     final int totalCount = _agentDbPackages.length;
     final int activeCount =
         _agentDbPackages.where((p) => _normalizedStatus(p) == 'Active').length;
@@ -95,7 +199,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     final int expiredCount =
         _agentDbPackages.where((p) => _normalizedStatus(p) == 'Expired').length;
 
-    final filteredPackages = _agentDbPackages.where((p) {
+    final List<JsonMap> filteredPackages = _agentDbPackages.where((p) {
       final normStatus = _normalizedStatus(p);
       final matchesFilter = _selectedFilter == 'All' ||
           (_selectedFilter == 'Active' && normStatus == 'Active') ||
@@ -104,10 +208,12 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
 
       final title =
       (p['pkg_name'] ?? p['title'] ?? '').toString().toLowerCase();
-      final city = (p['departure_city'] ?? p['departureCity'] ?? '')
+      final city =
+      (p['dept_city'] ?? p['departure_city'] ?? p['departureCity'] ?? '')
           .toString()
           .toLowerCase();
-      final state = (p['departure_state'] ?? p['departureState'] ?? '')
+      final state =
+      (p['dept_state'] ?? p['departure_state'] ?? p['departureState'] ?? '')
           .toString()
           .toLowerCase();
 
@@ -121,48 +227,49 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-
-      // Floating + Create Package Capsule Button (Always Open for Approved Agent!)
-      floatingActionButton: Padding(
-        padding: const EdgeInsets.only(bottom: 64),
-        child: AnimatedTouchCard(
-          onTap: () => _openCreatePackageScreen(context),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppColors.primary, AppColors.secondary],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(30),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primary.withValues(alpha: 0.35),
-                  blurRadius: 14,
-                  offset: const Offset(0, 6),
+      floatingActionButton: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 64),
+          child: AnimatedTouchCard(
+            onTap: () => _openCreatePackageScreen(context),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [AppColors.primary, AppColors.secondary],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
-              ],
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                HugeIcon(
-                  icon: HugeIcons.strokeRoundedAddCircle,
-                  color: AppColors.royalGold,
-                  size: 22.0,
-                ),
-                SizedBox(width: 8),
-                Text(
-                  'Create Package',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.2,
+                borderRadius: BorderRadius.circular(30),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.35),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
                   ),
-                ),
-              ],
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HugeIcon(
+                    icon: HugeIcons.strokeRoundedAddCircle,
+                    color: AppColors.royalGold,
+                    size: 22.0,
+                  ),
+                  SizedBox(width: 8),
+                  Text(
+                    'Create Package',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -191,35 +298,38 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                     parent: BouncingScrollPhysics(),
                   ),
                   padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildAgencySearchBar(),
-                      const SizedBox(height: 12),
-                      _buildFilterPillsRow(
-                        total: totalCount,
-                        active: activeCount,
-                        draft: draftCount,
-                        expired: expiredCount,
-                      ),
-                      const SizedBox(height: 16),
-                      if (_isLoading) ...[
-                        const PackageCardShimmer(),
-                        const PackageCardShimmer(),
-                      ] else if (filteredPackages.isEmpty)
-                        _buildEmptyPackagesState(
-                          hasAnyPackages: _agentDbPackages.isNotEmpty,
-                        )
-                      else
-                        ...filteredPackages.map(
-                              (item) => _buildEnhancedAgentPackageCard(
-                            context,
-                            item,
-                            screenWidth,
-                          ),
+                  child: ResponsiveBox(
+                    maxWidth: 720,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildAgencySearchBar(),
+                        const SizedBox(height: 12),
+                        _buildFilterPillsRow(
+                          total: totalCount,
+                          active: activeCount,
+                          draft: draftCount,
+                          expired: expiredCount,
                         ),
-                      const SizedBox(height: 110),
-                    ],
+                        const SizedBox(height: 16),
+                        if (_isLoading) ...[
+                          const PackageCardShimmer(),
+                          const PackageCardShimmer(),
+                        ] else if (filteredPackages.isEmpty)
+                          _buildEmptyPackagesState(
+                            hasAnyPackages: _agentDbPackages.isNotEmpty,
+                          )
+                        else
+                          ...filteredPackages.map(
+                                (item) => _buildEnhancedAgentPackageCard(
+                              context,
+                              item,
+                              screenWidth,
+                            ),
+                          ),
+                        const SizedBox(height: 110),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -253,7 +363,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
           Text(
             hasAnyPackages
                 ? 'No Matching Packages Found'
-                : 'Publish Your First Umrah Package',
+                : 'No Packages Created Yet',
             style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
@@ -263,8 +373,8 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
           const SizedBox(height: 5),
           Text(
             hasAnyPackages
-                ? 'No packages match your current filter or search query.'
-                : 'Your agency is approved and ready! Create your first Umrah package so nearby pilgrims can discover and enquire.',
+                ? 'No packages created by your agency match the selected filter or search query.'
+                : 'You have not created any Umrah packages yet. Tap the floating "+ Create Package" button below to publish your first package.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 12.5,
@@ -272,37 +382,36 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
               height: 1.4,
             ),
           ),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
-            onPressed: () {
-              if (hasAnyPackages) {
+          if (hasAnyPackages) ...[
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () {
                 _searchController.clear();
                 setState(() {
                   _searchQuery = '';
                   _selectedFilter = 'All';
                 });
-              } else {
-                _openCreatePackageScreen(context);
-              }
-            },
-            icon: Icon(
-              hasAnyPackages ? Icons.refresh_rounded : Icons.add_rounded,
-              color: Colors.white,
-              size: 18,
-            ),
-            label: Text(
-              hasAnyPackages ? 'Reset Filter' : 'Create First Package',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+              },
+              icon: const Icon(
+                Icons.refresh_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              label: const Text(
+                'Reset Filter',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                padding:
+                const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -338,7 +447,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
           fontWeight: FontWeight.w600,
         ),
         decoration: InputDecoration(
-          hintText: 'Search packages by title or departure city...',
+          hintText: 'Search your packages by title or departure city...',
           hintStyle: const TextStyle(
             color: AppColors.textSecondary,
             fontSize: 12.5,
@@ -408,8 +517,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                   color: isSelected ? AppColors.primary : AppColors.surface,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color:
-                    isSelected ? AppColors.primary : AppColors.softGreen,
+                    color: isSelected ? AppColors.primary : AppColors.softGreen,
                   ),
                   boxShadow: isSelected
                       ? [
@@ -439,7 +547,7 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
 
   Widget _buildEnhancedAgentPackageCard(
       BuildContext context,
-      Map<String, dynamic> item,
+      JsonMap item,
       double screenWidth,
       ) {
     final title =
@@ -450,38 +558,24 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
     final isDraft = normStatus == 'Draft';
     final isExpired = normStatus == 'Expired';
 
-    final rawPriceVal = item['lowest_price'] ??
-        item['quad_sharing_price'] ??
-        item['price'] ??
-        '84999';
-    final numericPrice = double.tryParse('$rawPriceVal');
-    final priceDisplay = numericPrice != null
-        ? '₹${numericPrice.round()}'
-        : (rawPriceVal.toString().startsWith('₹')
-        ? rawPriceVal.toString()
-        : '₹$rawPriceVal');
-
     final cityDisplay =
-    (item['departure_city'] ?? item['departureCity'] ?? 'Bengaluru')
-        .toString();
+    (item['dept_city'] ?? item['departure_city'] ?? item['departureCity'] ?? '')
+        .toString()
+        .trim();
     final durationVal = item['trip_duration'] ?? item['duration_days'];
     final durationDisplay = durationVal != null
         ? '$durationVal Days'
         : (item['duration'] ?? '15 Days').toString();
 
-    final makkahNights = item['makkah_nights'] != null
-        ? '${item['makkah_nights']}N Makkah'
-        : (item['makkahNights'] ?? 'Makkah').toString();
-    final madinahNights = item['madinah_nights'] != null
-        ? '${item['madinah_nights']}N Madinah'
-        : (item['madinahNights'] ?? 'Madinah').toString();
+    final makkahNightsRaw = (item['makkah_nights'] ?? '').toString().trim();
+    final makkahNights = makkahNightsRaw.isNotEmpty
+        ? '${makkahNightsRaw}N Makkah'
+        : 'Makkah';
 
-    final rawImageUrl = (item['banner_image_url'] ??
-        item['cover_image_url'] ??
-        item['imageUrl'] ??
-        '')
-        .toString();
-    final imageUrl = ApiService.getImageUrl(rawImageUrl);
+    final madinahNightsRaw = (item['madinah_nights'] ?? '').toString().trim();
+    final madinahNights = madinahNightsRaw.isNotEmpty
+        ? '${madinahNightsRaw}N Madinah'
+        : 'Madinah';
 
     Color badgeBg = const Color(0xFF16A34A);
     Color badgeText = Colors.white;
@@ -495,118 +589,131 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
 
     final double imageWidth = (screenWidth * 0.31).clamp(100.0, 130.0);
 
-    return AnimatedTouchCard(
-      onTap: () => _openCreatePackageScreen(context, existingPkg: item),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 16),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.9),
-            width: 1.2,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: AppColors.primary.withValues(alpha: 0.08),
-              blurRadius: 12,
-              offset: const Offset(0, 5),
-            ),
-          ],
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.9),
+          width: 1.2,
         ),
-        child: Column(
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: imageWidth,
-                  height: 110,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ClipRRect(
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: imageWidth,
+                height: 110,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(18),
+                      ),
+                      child: AgencyBannerCard(
+                        agencyName: (_agentProfile?['agency_name'] ??
+                            widget.userData?['agency_name'] ??
+                            item['agency_name'] ??
+                            'UmrahaGo Partner')
+                            .toString(),
+                        agencyCity: (_agentProfile?['city'] ??
+                            widget.userData?['city'] ??
+                            item['agency_city'] ??
+                            item['dept_city'] ??
+                            '')
+                            .toString(),
+                        agencyLogoUrl: (_agentProfile?['agency_logo_url'] ??
+                            _agentProfile?['agency_logo'] ??
+                            _agentProfile?['logo_url'] ??
+                            _agentProfile?['logo'] ??
+                            widget.userData?['agency_logo_url'] ??
+                            widget.userData?['agency_logo'] ??
+                            widget.userData?['logo_url'] ??
+                            widget.userData?['logo'] ??
+                            item['agency_logo_url'] ??
+                            item['agency_logo'] ??
+                            item['logo_url'])
+                            ?.toString(),
+                        compact: true,
                         borderRadius: const BorderRadius.only(
                           topLeft: Radius.circular(18),
                         ),
-                        child: imageUrl.isNotEmpty
-                            ? Image.network(
-                          imageUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) =>
-                              Container(color: AppColors.primary),
-                        )
-                            : Container(
-                          color: AppColors.primary,
-                          child: const Icon(
-                            Icons.mosque_rounded,
-                            color: AppColors.royalGold,
-                            size: 32,
+                      ),
+                    ),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: const BorderRadius.only(
+                            topLeft: Radius.circular(18),
+                            bottomRight: Radius.circular(8),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: badgeBg,
-                            borderRadius: const BorderRadius.only(
-                              topLeft: Radius.circular(18),
-                              bottomRight: Radius.circular(8),
-                            ),
-                          ),
-                          child: Text(
-                            rawStatusLabel,
-                            style: TextStyle(
-                              color: badgeText,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 14,
+                        child: Text(
+                          rawStatusLabel,
+                          style: TextStyle(
+                            color: badgeText,
+                            fontSize: 9,
                             fontWeight: FontWeight.bold,
+                            letterSpacing: 0.5,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 3),
-                        Row(
-                          children: [
-                            const HugeIcon(
-                              icon: HugeIcons.strokeRoundedClock01,
-                              color: AppColors.primary,
-                              size: 13.0,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          const HugeIcon(
+                            icon: HugeIcons.strokeRoundedClock01,
+                            color: AppColors.primary,
+                            size: 13.0,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            durationDisplay,
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
                             ),
-                            const SizedBox(width: 3),
-                            Text(
-                              durationDisplay,
-                              style: const TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+                          ),
+                          if (cityDisplay.isNotEmpty) ...[
                             const SizedBox(width: 8),
                             const HugeIcon(
                               icon: HugeIcons.strokeRoundedLocation01,
@@ -627,123 +734,303 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          _buildGoldenHugeAmenityBox(
+                            icon: HugeIcons.strokeRoundedHotel01,
+                            text: makkahNights,
+                          ),
+                          const SizedBox(width: 4),
+                          _buildGoldenHugeAmenityBox(
+                            icon: HugeIcons.strokeRoundedMosque01,
+                            text: madinahNights,
+                          ),
+                          const SizedBox(width: 4),
+                          _buildGoldenHugeAmenityBox(
+                            icon: HugeIcons.strokeRoundedBus01,
+                            text: (item['transport_type'] ??
+                                item['transport'] ??
+                                'Bus')
+                                .toString(),
+                          ),
+                          const SizedBox(width: 4),
+                          _buildGoldenHugeAmenityBox(
+                            icon: HugeIcons.strokeRoundedRestaurant,
+                            text: (item['meals_plan'] ??
+                                item['meal_plan'] ??
+                                item['meals'] ??
+                                'Meals')
+                                .toString(),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 1, color: AppColors.borderLight),
+
+          // Bottom Action Bar: Edit (Yellow Glass) + Share (Blue Glass) + Overflow Menu
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.85),
+              borderRadius: const BorderRadius.only(
+                bottomLeft: Radius.circular(18),
+                bottomRight: Radius.circular(18),
+              ),
+            ),
+            child: Row(
+              children: [
+                // Column 1: Edit Button (Light Yellow Glassmorphism)
+                Expanded(
+                  child: _buildGlassmorphicActionButton(
+                    icon: HugeIcons.strokeRoundedEdit02,
+                    label: 'Edit',
+                    color: const Color(0xFFB45309),
+                    bgColor: const Color(0xFFFEF9C3),
+                    borderColor: const Color(0xFFFDE68A),
+                    onTap: () => _openCreatePackageScreen(
+                      context,
+                      existingPkg: item,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                // Column 2: Share Button (Light Blue Glassmorphism)
+                Expanded(
+                  child: _buildGlassmorphicActionButton(
+                    icon: HugeIcons.strokeRoundedShare01,
+                    label: 'Share',
+                    color: const Color(0xFF0284C7),
+                    bgColor: const Color(0xFFE0F2FE),
+                    borderColor: const Color(0xFF7DD3FC),
+                    onTap: () => _sharePackageDetails(item),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // Column 3: Secondary Actions Overflow Menu
+                Container(
+                  height: 42,
+                  width: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFCBD5E1),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: PopupMenuButton<String>(
+                    tooltip: 'More actions',
+                    icon: const Icon(
+                      Icons.more_vert_rounded,
+                      color: AppColors.textPrimary,
+                      size: 20,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    onSelected: (value) {
+                      if (value == 'duplicate') {
+                        _openCreatePackageScreen(
+                          context,
+                          existingPkg: item,
+                          isDuplicate: true,
+                        );
+                      } else if (value == 'toggle_publish') {
+                        final next = normStatus == 'Active'
+                            ? 'Unpublished'
+                            : 'Published';
+                        final msg = next == 'Published'
+                            ? 'Package is now live on the market.'
+                            : 'Package paused & hidden from pilgrims.';
+                        _updatePackageStatus(item, next, msg);
+                      } else if (value == 'archive') {
+                        _updatePackageStatus(
+                          item,
+                          'Unpublished',
+                          'Package archived.',
+                        );
+                      } else if (value == 'restore') {
+                        _updatePackageStatus(
+                          item,
+                          'Draft',
+                          'Package restored to Draft.',
+                        );
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: 'duplicate',
+                        child: Row(
                           children: [
-                            _buildGoldenHugeAmenityBox(
-                              icon: HugeIcons.strokeRoundedHotel01,
-                              text: makkahNights,
+                            Icon(
+                              Icons.copy_rounded,
+                              size: 18,
+                              color: AppColors.primary,
                             ),
-                            const SizedBox(width: 4),
-                            _buildGoldenHugeAmenityBox(
-                              icon: HugeIcons.strokeRoundedMosque01,
-                              text: madinahNights,
-                            ),
-                            const SizedBox(width: 4),
-                            _buildGoldenHugeAmenityBox(
-                              icon: HugeIcons.strokeRoundedBus01,
-                              text: (item['transport_type'] ??
-                                  item['transport'] ??
-                                  'Bus')
-                                  .toString(),
-                            ),
-                            const SizedBox(width: 4),
-                            _buildGoldenHugeAmenityBox(
-                              icon: HugeIcons.strokeRoundedRestaurant,
-                              text: (item['meal_plan'] ??
-                                  item['meals'] ??
-                                  'Meals')
-                                  .toString(),
-                            ),
+                            SizedBox(width: 10),
+                            Text('Duplicate Package'),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                      if (!isExpired)
+                        PopupMenuItem(
+                          value: 'toggle_publish',
+                          child: Row(
+                            children: [
+                              Icon(
+                                normStatus == 'Active'
+                                    ? Icons.pause_circle_outline_rounded
+                                    : Icons.publish_rounded,
+                                size: 18,
+                                color: normStatus == 'Active'
+                                    ? const Color(0xFFD97706)
+                                    : const Color(0xFF16A34A),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                normStatus == 'Active'
+                                    ? 'Pause Listing'
+                                    : 'Publish Live',
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (normStatus != 'Draft')
+                        const PopupMenuItem(
+                          value: 'restore',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.restore_rounded,
+                                size: 18,
+                                color: Color(0xFF0284C7),
+                              ),
+                              SizedBox(width: 10),
+                              Text('Move to Draft'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuItem(
+                        value: 'archive',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.archive_outlined,
+                              size: 18,
+                              color: Color(0xFFDC2626),
+                            ),
+                            SizedBox(width: 10),
+                            Text('Archive'),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-            const Divider(height: 1, color: AppColors.borderLight),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: const BoxDecoration(
-                color: AppColors.islamicMist,
-                borderRadius: BorderRadius.only(
-                  bottomLeft: Radius.circular(18),
-                  bottomRight: Radius.circular(18),
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  RichText(
-                    text: TextSpan(
-                      text: 'Price: ',
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 11,
-                      ),
-                      children: [
-                        TextSpan(
-                          text: priceDisplay,
-                          style: const TextStyle(
-                            color: AppColors.primary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      _buildHugeActionButton(
-                        icon: HugeIcons.strokeRoundedEdit02,
-                        label: 'Edit',
-                        color: AppColors.primary,
-                        onTap: () => _openCreatePackageScreen(
-                          context,
-                          existingPkg: item,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      _buildHugeActionButton(
-                        icon: HugeIcons.strokeRoundedCopy01,
-                        label: 'Copy',
-                        color: AppColors.secondary,
-                        onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              backgroundColor: AppColors.primary,
-                              content: Text('Duplicating $title...'),
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(width: 4),
-                      _buildHugeActionButton(
-                        icon: HugeIcons.strokeRoundedShare01,
-                        label: 'Share',
-                        color: const Color(0xFF0284C7),
-                        onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              backgroundColor: AppColors.primary,
-                              content: Text('Sharing $title...'),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGlassmorphicActionButton({
+    required dynamic icon,
+    required String label,
+    required Color color,
+    required Color bgColor,
+    required Color borderColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        height: 42,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: bgColor.withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: borderColor, width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: color.withValues(alpha: 0.08),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            HugeIcon(icon: icon, color: color, size: 16),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.2,
               ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _sharePackageDetails(JsonMap item) async {
+    final title =
+    (item['pkg_name'] ?? item['title'] ?? 'Umrah Package').toString();
+    final price = _formatIndianCurrency(
+      item['package_price'] ?? item['price'] ?? 0,
+    );
+    final duration =
+        '${item['trip_duration'] ?? item['duration_days'] ?? 15} Days';
+    final city =
+    (item['dept_city'] ?? item['departure_city'] ?? 'India').toString();
+    final shareText =
+        '$title ($duration from $city) — $price per pilgrim on UmrahaGo!';
+
+    await Clipboard.setData(ClipboardData(text: shareText));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        backgroundColor: AppColors.primary,
+        content: Text('Package link & details copied! Ready to share.'),
+      ),
+    );
+  }
+
+  String _formatIndianCurrency(dynamic val) {
+    final double amount = double.tryParse('$val') ?? 0.0;
+    if (amount <= 0) return '₹ 0';
+    final String digits = amount.round().toString();
+    if (digits.length <= 3) return '₹ $digits';
+
+    final String lastThree = digits.substring(digits.length - 3);
+    String otherDigits = digits.substring(0, digits.length - 3);
+
+    String formattedOther = '';
+    while (otherDigits.length > 2) {
+      formattedOther =
+      ',${otherDigits.substring(otherDigits.length - 2)}$formattedOther';
+      otherDigits = otherDigits.substring(0, otherDigits.length - 2);
+    }
+    formattedOther = '$otherDigits$formattedOther';
+
+    return '₹ $formattedOther,$lastThree';
   }
 
   Widget _buildGoldenHugeAmenityBox({
@@ -773,41 +1060,6 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
                   fontWeight: FontWeight.bold,
                   height: 1.1,
                 ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHugeActionButton({
-    required dynamic icon,
-    required String label,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withValues(alpha: 0.3)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            HugeIcon(icon: icon, color: color, size: 12.0),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
               ),
             ),
           ],
