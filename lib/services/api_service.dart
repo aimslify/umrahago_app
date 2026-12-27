@@ -58,14 +58,14 @@ class _ProgressMultipartRequest extends http.MultipartRequest {
 
 class ApiService {
   // MODE 1: LOCAL FLASK PYTHON API (Port 5000 - UmrahaGo V2 Backend)
-  static AppEnvironment _activeEnv = AppEnvironment.localFlask;
-  static bool useProductionMode = false;
-  static String activeBaseUrl = 'http://10.0.2.2:5000';
+  // static AppEnvironment _activeEnv = AppEnvironment.localFlask;
+  // static bool useProductionMode = false;
+  // static String activeBaseUrl = 'http://10.0.2.2:5000';
 
   // MODE 2: PRODUCTION VPS MODE (Uncomment below for Live Prod)
-  // static AppEnvironment _activeEnv = AppEnvironment.production;
-  // static bool useProductionMode = true;
-  // static String activeBaseUrl = 'https://api.umrahago.com';
+  static AppEnvironment _activeEnv = AppEnvironment.production;
+  static bool useProductionMode = true;
+  static String activeBaseUrl = 'https://api.umrahago.com';
 
   static String localXamppUrl = 'http://localhost:8080/umrahago_api';
   static String localFlaskUrl = 'http://10.0.2.2:5000';
