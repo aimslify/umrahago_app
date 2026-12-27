@@ -1,1139 +1,1256 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../services/api_service.dart';
-import '../../theme/app_theme.dart';
-import '../../widgets/shimmer_loading.dart';
-import '../../widgets/staggered_animated_item.dart';
-import '../widgets/agent_dashboard_header.dart';
-import '../widgets/agent_glass_metric_card.dart';
-import '../widgets/agent_new_booking_modal.dart';
-import '../widgets/agent_quick_action_button.dart';
 import '../widgets/agent_subscription_banner.dart';
-import '../widgets/agent_top_packages_card.dart';
-import 'agent_bookings_screen.dart';
-import 'agent_callbacks_screen.dart';
-import 'agent_enquiries_screen.dart';
-import 'agent_leads_screen.dart';
-import 'agent_registration_screen.dart';
-import 'create_package_screen.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
 class AgentDashboardScreen extends StatefulWidget {
-  final VoidCallback? onSwitchToPilgrimMode;
   final JsonMap? userData;
+  final VoidCallback? onMenuTap;
+  final VoidCallback? onNotificationTap;
+  final VoidCallback? onOpenPackages;
+  final VoidCallback? onOpenEnquiries;
+  final VoidCallback? onOpenLeads;
+  final VoidCallback? onOpenBookings;
+  final VoidCallback? onOpenCreatePackage;
 
   const AgentDashboardScreen({
     super.key,
-    this.onSwitchToPilgrimMode,
     this.userData,
+    this.onMenuTap,
+    this.onNotificationTap,
+    this.onOpenPackages,
+    this.onOpenEnquiries,
+    this.onOpenLeads,
+    this.onOpenBookings,
+    this.onOpenCreatePackage,
   });
 
   @override
   State<AgentDashboardScreen> createState() => _AgentDashboardScreenState();
 }
 
-class _AgentDashboardScreenState extends State<AgentDashboardScreen>
-    with SingleTickerProviderStateMixin {
-AnimationController? _cardAnimController;
-late Razorpay _razorpay;
+class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
+  // Exact Palette matching the UmrahaGO Agent Dashboard Mockup
+  static const Color _bgCream = Color(0xFFFCF8F0);
+  static const Color _emeraldDark = Color(0xFF064E3B);
+  static const Color _emeraldMid = Color(0xFF047857);
+  static const Color _goldPrimary = Color(0xFFD97706);
+  static const Color _goldDark = Color(0xFF92400E);
+  static const Color _textInk = Color(0xFF0F172A);
+  static const Color _textMuted = Color(0xFF64748B);
 
-bool _isLoadingAgentData = true;
-bool _hasDashboardDataArrived = false;
-bool _isProcessingPayment = false;
-String? _pendingRazorpayOrderId;
+  bool _isLoading = true;
+  JsonMap _agency = {};
+  JsonMap _stats = {};
+  List<JsonMap> _packages = [];
+  List<JsonMap> _topPackages = [];
 
-JsonMap? _agencyProfile;
-int _openEnquiriesCount = 0;
-int _totalLeadsCount = 0;
-int _activeBookingsCount = 0;
-int _totalPackagesCount = 0;
-int _activePackagesCount = 0;
-int _draftPackagesCount = 0;
+  @override
+  void initState() {
+    super.initState();
+    ApiService.agentCrmVersion.addListener(_onCrmUpdated);
+    _loadDashboard();
+  }
 
-List<JsonMap> _todaysCallbacks = [];
-List<JsonMap> _agentTopPackages = [];
+  @override
+  void dispose() {
+    ApiService.agentCrmVersion.removeListener(_onCrmUpdated);
+    super.dispose();
+  }
 
-@override
-void initState() {
-super.initState();
-_agencyProfile = widget.userData;
-_initAnimation();
-_initRazorpay();
-ApiService.agentCrmVersion.addListener(_onCrmChangedExternally);
-_loadLiveAgentData();
-}
+  void _onCrmUpdated() {
+    if (mounted) _loadDashboard();
+  }
 
-void _initRazorpay() {
-_razorpay = Razorpay();
-_razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handleRazorpaySuccess);
-_razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handleRazorpayError);
-_razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
-}
+  Future<void> _loadDashboard() async {
+    if (_agency.isEmpty && mounted) {
+      setState(() => _isLoading = true);
+    }
 
-void _initAnimation() {
-_cardAnimController ??= AnimationController(
-vsync: this,
-duration: const Duration(milliseconds: 900),
-)..forward();
-}
+    final data = await ApiService.fetchAgentDashboardData();
+    if (!mounted) return;
 
-@override
-void dispose() {
-ApiService.agentCrmVersion.removeListener(_onCrmChangedExternally);
-_razorpay.clear();
-_cardAnimController?.dispose();
-super.dispose();
-}
+    if (data != null && data['success'] == true) {
+      final rawPkgs = (data['packages'] as List?) ?? [];
+      final rawTop = (data['top_packages'] as List?) ?? [];
+      setState(() {
+        _agency = JsonMap.from((data['agency'] as Map?) ?? {});
+        _stats = JsonMap.from((data['stats'] as Map?) ?? {});
+        _packages =
+            rawPkgs.whereType().map((e) => JsonMap.from(e)).toList();
+        _topPackages =
+            rawTop.whereType().map((e) => JsonMap.from(e)).toList();
+        if (_topPackages.isEmpty && _packages.isNotEmpty) {
+          _topPackages = _packages.take(3).toList();
+        }
+        _isLoading = false;
+      });
+    } else {
+      setState(() => _isLoading = false);
+    }
+  }
 
-void _onCrmChangedExternally() {
-if (mounted && !_isLoadingAgentData) {
-_loadLiveAgentData(silent: true);
-}
-}
+  String _currentMonthYear() {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec'
+    ];
+    final now = DateTime.now();
+    return '${months[now.month - 1]} ${now.year}';
+  }
 
-bool get _isKycApproved =>
-(_agencyProfile?['verification_status'] ??
-widget.userData?['verification_status'] ??
-'Approved') ==
-'Approved';
+  String _formatINR(dynamic rawPrice) {
+    final amount = double.tryParse('$rawPrice') ?? 0;
+    if (amount <= 0) return '₹0';
+    final digits = amount.round().toString();
+    if (digits.length <= 3) return '₹$digits';
+    final lastThree = digits.substring(digits.length - 3);
+    String rest = digits.substring(0, digits.length - 3);
+    String out = '';
+    while (rest.length > 2) {
+      out = ',${rest.substring(rest.length - 2)}$out';
+      rest = rest.substring(0, rest.length - 2);
+    }
+    return '₹$rest$out,$lastThree';
+  }
 
-AgentPlanState get _planState =>
-AgentPlanState.fromAgencyJson(_agencyProfile ?? widget.userData);
+  Future<void> _openReferralBookingSheet() async {
+    final bookablePackages = _packages.where((p) {
+      final avail = int.tryParse('${p['available_seats'] ?? 0}') ?? 0;
+      return avail > 0;
+    }).toList();
 
-String get _liveAgentName {
-final agencyName = (_agencyProfile?['agency_name'] ??
-widget.userData?['agency_name'] ??
-'')
-.toString()
-.trim();
-if (agencyName.isNotEmpty) return agencyName;
+    final listForDropdown =
+    bookablePackages.isNotEmpty ? bookablePackages : _packages;
 
-final ownerName =
-(_agencyProfile?['owner_name'] ?? widget.userData?['full_name'] ?? '')
-.toString()
-.trim();
-if (ownerName.isNotEmpty) return ownerName;
-
-return 'UmrahaGo Partner';
-}
-
-String get _agencyCode => (_agencyProfile?['agency_code'] ??
-widget.userData?['agency_code'] ??
-'UGA1001')
-.toString();
-
-Future<void> _loadLiveAgentData({bool silent = false}) async {
-if (!silent && mounted) {
-setState(() => _isLoadingAgentData = true);
-}
-
-final results = await Future.wait([
-ApiService.fetchAgentProfile(),
-ApiService.fetchAgentDashboardData(),
-ApiService.fetchAgentOwnPackages(),
-ApiService.fetchBookings(),
-]);
-
-if (!mounted) return;
-
-final JsonMap? freshProfile =
-results[0] is Map ? JsonMap.from(results[0] as Map) : null;
-final JsonMap? dashboard =
-results[1] is Map ? JsonMap.from(results[1] as Map) : null;
-final List<dynamic> ownPackages =
-results[2] is List ? (results[2] as List<dynamic>) : const [];
-final List<dynamic> bookings =
-results[3] is List ? (results[3] as List<dynamic>) : const [];
-
-final rawDashAgency = dashboard?['agency'];
-final rawStats = dashboard?['stats'];
-final JsonMap? dashAgency =
-rawDashAgency is Map ? JsonMap.from(rawDashAgency) : null;
-final JsonMap? stats = rawStats is Map ? JsonMap.from(rawStats) : null;
-
-// Extract ONLY real scheduled Call-Back items once dashboard response arrives
-final List<JsonMap> arrivedCallbacks = [];
-final bool hasValidDashboard =
-dashboard != null && dashboard['success'] == true;
-
-if (hasValidDashboard && dashboard['todays_callbacks'] is List) {
-for (final item in (dashboard['todays_callbacks'] as List)) {
-if (item is Map) {
-final cb = JsonMap.from(item);
-final sub = (cb['substate'] ?? 'Call_Back_Request')
-.toString()
-.trim()
-.toLowerCase();
-final st = (cb['status'] ?? 'Active').toString().trim().toLowerCase();
-if (st == 'active' &&
-cb['lead_id'] == null &&
-sub == 'call_back_request') {
-arrivedCallbacks.add(cb);
-}
-}
-}
-}
-
-final JsonMap mergedAgency = {
-...?widget.userData,
-...?dashAgency,
-...?freshProfile,
-};
-
-final int currentAgentId = int.tryParse(
-'${mergedAgency['agent_id'] ?? widget.userData?['agent_id'] ?? 0}',
-) ??
-0;
-
-int computedActivePkgs = 0;
-int computedDraftPkgs = 0;
-final List<JsonMap> computedPackages = [];
-
-for (final pkg in ownPackages) {
-if (pkg is! Map) continue;
-
-// Strict ownership guard: only keep packages created by this logged-in agent
-final int pkgOwnerId =
-int.tryParse('${pkg['agent_id'] ?? pkg['agency_id'] ?? 0}') ?? 0;
-if (currentAgentId > 0 && pkgOwnerId > 0 && pkgOwnerId != currentAgentId) {
-continue;
-}
-
-final pkgStatus =
-(pkg['status'] ?? pkg['package_status'] ?? '').toString();
-if (pkgStatus == 'Published') {
-computedActivePkgs++;
-} else if (pkgStatus == 'Draft') {
-computedDraftPkgs++;
-}
-
-final pkgId = pkg['package_id'] ?? pkg['id'];
-int seatsBooked = 0;
-for (final b in bookings) {
-if (b is Map &&
-b['package_id'] == pkgId &&
-b['booking_status'] != 'Cancelled') {
-seatsBooked += int.tryParse('${b['seats_booked'] ?? 1}') ?? 1;
-}
-}
-computedPackages.add({
-'id': pkgId,
-'title':
-(pkg['pkg_name'] ?? pkg['title'] ?? 'Umrah Package').toString(),
-'duration_days': int.tryParse(
-'${pkg['trip_duration'] ?? pkg['duration_days'] ?? 15}',
-) ??
-15,
-'cover_image_url':
-ApiService.getImageUrl(pkg['banner_image_url']?.toString()),
-'computed_bookings': seatsBooked,
-});
-}
-
-computedPackages.sort(
-(a, b) => (b['computed_bookings'] as int)
-.compareTo(a['computed_bookings'] as int),
-);
-
-setState(() {
-_agencyProfile = mergedAgency.isNotEmpty ? mergedAgency : widget.userData;
-_totalPackagesCount =
-int.tryParse('${stats?['total_packages'] ?? ownPackages.length}') ??
-ownPackages.length;
-_activePackagesCount = int.tryParse(
-'${stats?['active_packages'] ?? computedActivePkgs}',
-) ??
-computedActivePkgs;
-_draftPackagesCount =
-int.tryParse('${stats?['draft_packages'] ?? computedDraftPkgs}') ??
-computedDraftPkgs;
-_openEnquiriesCount = int.tryParse(
-'${stats?['active_enquiries'] ?? stats?['total_enquiries'] ?? 0}',
-) ??
-0;
-_totalLeadsCount = int.tryParse('${stats?['total_leads'] ?? 0}') ?? 0;
-_activeBookingsCount =
-int.tryParse('${stats?['total_bookings'] ?? bookings.length}') ?? 0;
-_todaysCallbacks = arrivedCallbacks;
-_hasDashboardDataArrived = hasValidDashboard;
-_agentTopPackages = computedPackages;
-_isLoadingAgentData = false;
-});
-}
-
-// ===========================================================================
-// SUBSCRIPTION RENEWAL FLOW
-// ===========================================================================
-void _openSubscriptionRenewalSheet() {
-final plan = _planState;
-final utrController = TextEditingController();
-
-showModalBottomSheet(
-context: context,
-isScrollControlled: true,
-backgroundColor: Colors.transparent,
-builder: (sheetCtx) {
-return Padding(
-padding: EdgeInsets.only(
-bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
-),
-child: Container(
-padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
-decoration: const BoxDecoration(
-color: Colors.white,
-borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-),
-child: Column(
-mainAxisSize: MainAxisSize.min,
-crossAxisAlignment: CrossAxisAlignment.start,
-children: [
-Center(
-child: Container(
-width: 42,
-height: 4,
-decoration: BoxDecoration(
-color: const Color(0xFFCBD5E1),
-borderRadius: BorderRadius.circular(4),
-),
-),
-),
-const SizedBox(height: 16),
-Row(
-children: [
-Container(
-padding: const EdgeInsets.all(10),
-decoration: BoxDecoration(
-color: const Color(0xFFE8F2EC),
-borderRadius: BorderRadius.circular(14),
-),
-child: const Icon(
-Icons.workspace_premium_rounded,
-color: AppColors.primary,
-size: 24,
-),
-),
-const SizedBox(width: 12),
-Expanded(
-child: Column(
-crossAxisAlignment: CrossAxisAlignment.start,
-children: [
-Text(
-'Partner Monthly License • ${plan.formattedPrice}',
-style: const TextStyle(
-fontSize: 16,
-fontWeight: FontWeight.w800,
-color: AppColors.primary,
-),
-),
-const SizedBox(height: 2),
-Text(
-plan.isExpired
-? 'Activates 1 full calendar month from today'
-: 'Stacks +1 calendar month onto ${plan.formattedExpiryDate} (0 days lost)',
-style: const TextStyle(
-fontSize: 11.5,
-color: AppColors.textSecondary,
-),
-),
-],
-),
-),
-],
-),
-const SizedBox(height: 18),
-SizedBox(
-width: double.infinity,
-height: 48,
-child: ElevatedButton.icon(
-onPressed: _isProcessingPayment
-? null
-: () {
-Navigator.pop(sheetCtx);
-_startOnlineSubscriptionCheckout();
-},
-icon: const Icon(Icons.bolt_rounded, size: 20),
-label: Text(
-'Pay ${plan.formattedPrice} Instant Online (UPI / Card)',
-style: const TextStyle(
-fontSize: 13.5,
-fontWeight: FontWeight.bold,
-),
-),
-style: ElevatedButton.styleFrom(
-backgroundColor: AppColors.primary,
-foregroundColor: Colors.white,
-shape: RoundedRectangleBorder(
-borderRadius: BorderRadius.circular(14),
-),
-),
-),
-),
-const SizedBox(height: 16),
-const Row(
-children: [
-Expanded(child: Divider()),
-Padding(
-padding: EdgeInsets.symmetric(horizontal: 10),
-child: Text(
-'OR SUBMIT OFFLINE UPI / BANK UTR',
-style: TextStyle(
-fontSize: 10.5,
-fontWeight: FontWeight.w800,
-color: AppColors.textSecondary,
-),
-),
-),
-Expanded(child: Divider()),
-],
-),
-const SizedBox(height: 12),
-Row(
-children: [
-Expanded(
-child: TextField(
-controller: utrController,
-decoration: InputDecoration(
-hintText: 'Enter 12-digit UPI UTR / Bank Ref',
-hintStyle: const TextStyle(fontSize: 12),
-isDense: true,
-contentPadding: const EdgeInsets.symmetric(
-horizontal: 14,
-vertical: 13,
-),
-filled: true,
-fillColor: const Color(0xFFF8FAFC),
-border: OutlineInputBorder(
-borderRadius: BorderRadius.circular(12),
-),
-),
-),
-),
-const SizedBox(width: 10),
-ElevatedButton(
-onPressed: () {
-final utr = utrController.text.trim();
-if (utr.isEmpty) return;
-Navigator.pop(sheetCtx);
-_submitOfflineUtrReference(utr);
-},
-style: ElevatedButton.styleFrom(
-backgroundColor: const Color(0xFFD97706),
-foregroundColor: Colors.white,
-padding: const EdgeInsets.symmetric(
-horizontal: 16,
-vertical: 13,
-),
-shape: RoundedRectangleBorder(
-borderRadius: BorderRadius.circular(12),
-),
-),
-child: const Text(
-'Submit UTR',
-style: TextStyle(
-fontSize: 12.5,
-fontWeight: FontWeight.bold,
-),
-),
-),
-],
-),
-],
-),
-),
-);
-},
-);
-}
-
-  Future<void> _startOnlineSubscriptionCheckout() async {
-    setState(() => _isProcessingPayment = true);
-    try {
-      final data = await ApiService.createSubscriptionOrder(0);
-      if (data == null || data['success'] != true) {
-        if (!mounted) return;
-        setState(() => _isProcessingPayment = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFFDC2626),
-            content: Text(
-              ApiService.lastError.isNotEmpty
-                  ? ApiService.lastError
-                  : 'Unable to initialize subscription order.',
-            ),
-          ),
-        );
-        return;
-      }
-
-      final orderId = (data['order_id'] ?? '').toString();
-      _pendingRazorpayOrderId = orderId;
-
-      if (data['mode'] == 'local_mock') {
-        await _verifyOrderOnBackend(
-          orderId: orderId,
-          paymentId: 'pay_mock_${DateTime.now().millisecondsSinceEpoch}',
-          signature: 'mock_hmac_verified',
-        );
-        return;
-      }
-
-      final JsonMap options = {
-        'key': data['razorpay_key_id'],
-        'amount': data['amount_paise'],
-        'name': 'UmrahaGo Partner',
-        'description':
-        (data['plan_name'] ?? 'Monthly Partner License').toString(),
-        'order_id': orderId,
-        'prefill': {
-          'contact': (data['mobile'] ?? '').toString(),
-          'name': (data['agency_name'] ?? _liveAgentName).toString(),
-        },
-        'theme': {'color': '#064E3B'},
-      };
-      _razorpay.open(options);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _isProcessingPayment = false);
+    if (listForDropdown.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          backgroundColor: Color(0xFFDC2626),
-          content: Text('Network error starting payment. Please try again.'),
+          backgroundColor: Color(0xFFB45309),
+          content:
+          Text('Create a live package first to add a referral booking.'),
         ),
       );
+      return;
     }
-  }
 
-  Future<void> _submitOfflineUtrReference(String utr) async {
-    final ok = await ApiService.submitOfflineSubscriptionUtr(
-      planId: 0,
-      transactionRef: utr,
-    );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: ok ? AppColors.primary : const Color(0xFFDC2626),
-        content: Text(
-          ok
-              ? 'Payment reference submitted! Super Admin will verify and activate shortly.'
-              : (ApiService.lastError.isNotEmpty
-              ? ApiService.lastError
-              : 'Could not submit UTR reference. Check connection.'),
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-        ),
-      ),
-    );
-  }
+    int selectedPkgId = int.tryParse(
+        '${listForDropdown.first['package_id'] ?? listForDropdown.first['id'] ?? 0}') ??
+        0;
+    final nameCtrl = TextEditingController();
+    final mobileCtrl = TextEditingController();
+    final seatsCtrl = TextEditingController(text: '1');
+    bool isSaving = false;
 
-  Future<void> _verifyOrderOnBackend({
-    required String orderId,
-    required String paymentId,
-    required String signature,
-  }) async {
-    setState(() => _isProcessingPayment = true);
-    final verified = await ApiService.verifySubscriptionPayment(
-      razorpayOrderId: orderId,
-      razorpayPaymentId: paymentId,
-      razorpaySignature: signature,
-    );
-    if (!mounted) return;
-    setState(() => _isProcessingPayment = false);
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return Padding(
+            padding:
+            EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFCBD5E1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Row(
+                    children: [
+                      Icon(Icons.confirmation_number_rounded,
+                          color: _goldPrimary, size: 22),
+                      SizedBox(width: 8),
+                      Text(
+                        'New Referral Booking',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: _emeraldDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Saved directly to your bookings with a Referral badge.',
+                    style: TextStyle(fontSize: 12, color: _textMuted),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Select Package',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _textInk),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        value: selectedPkgId,
+                        isExpanded: true,
+                        items: listForDropdown.map((p) {
+                          final pid = int.tryParse(
+                              '${p['package_id'] ?? p['id'] ?? 0}') ??
+                              0;
+                          final name =
+                          (p['pkg_name'] ?? p['title'] ?? 'Umrah Package')
+                              .toString();
+                          final avail = p['available_seats'] ?? 0;
+                          return DropdownMenuItem<int>(
+                            value: pid,
+                            child: Text(
+                              '$name ($avail left)',
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (v) {
+                          if (v != null) setSheetState(() => selectedPkgId = v);
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(
+                      labelText: 'Pilgrim Full Name',
+                      prefixIcon:
+                      const Icon(Icons.person_outline_rounded, size: 19),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: mobileCtrl,
+                          keyboardType: TextInputType.phone,
+                          maxLength: 10,
+                          decoration: InputDecoration(
+                            labelText: '10-Digit Mobile',
+                            counterText: '',
+                            prefixIcon:
+                            const Icon(Icons.phone_outlined, size: 19),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: seatsCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: 'Seats',
+                            prefixIcon: const Icon(Icons.event_seat_outlined,
+                                size: 19),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                        final name = nameCtrl.text.trim();
+                        final mob = mobileCtrl.text
+                            .replaceAll(RegExp(r'[^0-9]'), '');
+                        final seats =
+                            int.tryParse(seatsCtrl.text.trim()) ?? 0;
+                        if (name.isEmpty ||
+                            mob.length != 10 ||
+                            seats <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              backgroundColor: Color(0xFFDC2626),
+                              content: Text(
+                                  'Enter pilgrim name, 10-digit mobile & valid seats.'),
+                            ),
+                          );
+                          return;
+                        }
 
-    if (verified != null && verified['success'] == true) {
-      await _loadLiveAgentData();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF064E3B),
-          content: Text(
-            'Subscription Active until ${verified['subscription_expiry']}! Package creation unlocked.',
-            style: const TextStyle(fontWeight: FontWeight.bold),
+                        setSheetState(() => isSaving = true);
+                        final res =
+                        await ApiService.createReferralBooking(
+                          packageId: selectedPkgId,
+                          pilgrimName: name,
+                          mobile: mob,
+                          seatsBooked: seats,
+                        );
+                        if (!ctx.mounted) return;
+                        setSheetState(() => isSaving = false);
+
+                        if (res != null && res['success'] == true) {
+                          Navigator.pop(ctx);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: _emeraldDark,
+                              content: Text(
+                                'Referral booking confirmed (${res['booking_code'] ?? ''})!',
+                              ),
+                            ),
+                          );
+                        } else {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: const Color(0xFFDC2626),
+                              content: Text(
+                                ApiService.lastError.isNotEmpty
+                                    ? ApiService.lastError
+                                    : 'Could not save referral booking.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _emeraldDark,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: isSaving
+                          ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2),
+                      )
+                          : const Text(
+                        'Confirm Referral Booking',
+                        style: TextStyle(
+                            fontSize: 14.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFFDC2626),
-          content: Text(
-            ApiService.lastError.isNotEmpty
-                ? ApiService.lastError
-                : 'Payment verification pending. Webhook will sync shortly.',
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _handleRazorpaySuccess(PaymentSuccessResponse response) async {
-    await _verifyOrderOnBackend(
-      orderId: response.orderId ?? _pendingRazorpayOrderId ?? '',
-      paymentId: response.paymentId ?? '',
-      signature: response.signature ?? '',
-    );
-  }
-
-  void _handleRazorpayError(PaymentFailureResponse response) {
-    if (!mounted) return;
-    setState(() => _isProcessingPayment = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: const Color(0xFFDC2626),
-        content: Text(
-          'Payment failed or cancelled: ${response.message ?? 'Please try again'}',
-        ),
+          );
+        },
       ),
     );
-  }
 
-  void _handleExternalWallet(ExternalWalletResponse response) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.primary,
-        content: Text('Selected wallet: ${response.walletName ?? ''}'),
-      ),
-    );
+    nameCtrl.dispose();
+    mobileCtrl.dispose();
+    seatsCtrl.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.of(context).padding.top;
-    final plan = _planState;
-    final isCreateLocked = _isKycApproved && plan.isPackageCreationLocked;
-    final showTodaysCallBacks = !_isLoadingAgentData &&
-        _hasDashboardDataArrived &&
-        _todaysCallbacks.isNotEmpty;
+    final agencyName = (_agency['agency_name'] ??
+        widget.userData?['agency_name'] ??
+        'Isaq Travels')
+        .toString();
+    final agencyCode = (_agency['agency_code'] ??
+        widget.userData?['agency_code'] ??
+        'UGA1015')
+        .toString();
+
+    final totalPkgs =
+        int.tryParse('${_stats['total_packages'] ?? _packages.length}') ?? 0;
+    final livePkgs = int.tryParse('${_stats['active_packages'] ?? 0}') ?? 0;
+    final draftPkgs = int.tryParse('${_stats['draft_packages'] ?? 0}') ?? 0;
+
+    final enquiriesCount = int.tryParse(
+        '${_stats['active_enquiries'] ?? _stats['total_enquiries'] ?? 0}') ??
+        0;
+    final leadsCount = int.tryParse('${_stats['total_leads'] ?? 0}') ?? 0;
+    final bookingsCount =
+        int.tryParse('${_stats['total_bookings'] ?? 0}') ?? 0;
+
+    final rawLogoPath = (_agency['agency_logo_url'] ??
+            _agency['logo_url'] ??
+            widget.userData?['agency_logo_url'] ??
+            widget.userData?['logo_url'] ??
+            '')
+        .toString()
+        .trim();
+    final logoUrl =
+        rawLogoPath.isNotEmpty ? ApiService.getImageUrl(rawLogoPath) : '';
+
+    final plan = AgentPlanState.fromAgencyJson(
+      _agency.isNotEmpty ? _agency : widget.userData,
+    );
+    final subStatus = plan.isTrial
+        ? 'Free Launch Trial'
+        : (plan.rawStatus.isNotEmpty ? plan.rawStatus : 'Active Partner');
+    final subExpiry = plan.formattedExpiryDate;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
-      body: RefreshIndicator(
-        color: AppColors.primary,
-        onRefresh: _loadLiveAgentData,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(
-            parent: BouncingScrollPhysics(),
-          ),
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: AgentDashboardSliverHeaderDelegate(
-                agentName: '$_liveAgentName ($_agencyCode)',
-                topPadding: topPadding,
-                notificationCount: _openEnquiriesCount,
-                onNotificationTap: () => _loadLiveAgentData(),
+      backgroundColor: _bgCream,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildTopBar(),
+            Expanded(
+              child: _isLoading
+                  ? const Center(
+                  child: CircularProgressIndicator(color: _emeraldDark))
+                  : RefreshIndicator(
+                color: _emeraldDark,
+                onRefresh: _loadDashboard,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildHeroBanner(
+                        agencyName: agencyName,
+                        agencyCode: agencyCode,
+                        totalPkgs: totalPkgs,
+                        livePkgs: livePkgs,
+                        draftPkgs: draftPkgs,
+                        agencyLogo: logoUrl,
+                        subStatus: subStatus,
+                        subExpiry: subExpiry,
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildKpiCard(
+                              title: 'Enquiries',
+                              value: '$enquiriesCount',
+                              pillText: enquiriesCount > 0
+                                  ? '+$enquiriesCount active'
+                                  : '0 active',
+                              icon: Icons.mail_outline_rounded,
+                              bgColor: const Color(0xFFEFF6FF),
+                              borderColor: const Color(0xFFBFDBFE),
+                              accentColor: const Color(0xFF1D4ED8),
+                              pillBg: const Color(0xFFDBEAFE),
+                              onTap: widget.onOpenEnquiries,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _buildKpiCard(
+                              title: 'Leads',
+                              value: '$leadsCount',
+                              pillText: leadsCount > 0
+                                  ? '+$leadsCount open'
+                                  : '0 open',
+                              icon: Icons.groups_outlined,
+                              bgColor: const Color(0xFFFFFBEB),
+                              borderColor: const Color(0xFFFDE68A),
+                              accentColor: const Color(0xFFB45309),
+                              pillBg: const Color(0xFFFEF3C7),
+                              onTap: widget.onOpenLeads,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _buildKpiCard(
+                              title: 'Bookings',
+                              value: '$bookingsCount',
+                              pillText: 'confirmed',
+                              icon: Icons.calendar_today_outlined,
+                              bgColor: const Color(0xFFECFDF5),
+                              borderColor: const Color(0xFFA7F3D0),
+                              accentColor: const Color(0xFF047857),
+                              pillBg: const Color(0xFFD1FAE5),
+                              onTap: widget.onOpenBookings,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildActionTile(
+                              title: 'Create Package',
+                              subtitle: 'Publish new Umrah batch',
+                              icon: Icons.add_rounded,
+                              bgGradient: const [
+                                Color(0xFFF0FDF4),
+                                Color(0xFFFFFFFF)
+                              ],
+                              borderColor: const Color(0xFFBBF7D0),
+                              iconColor: _emeraldDark,
+                              titleColor: _emeraldDark,
+                              onTap: widget.onOpenCreatePackage,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _buildActionTile(
+                              title: 'New Referral Booking',
+                              subtitle: 'Add walk-in pilgrims',
+                              icon: Icons.confirmation_number_outlined,
+                              bgGradient: const [
+                                Color(0xFFFEF3C7),
+                                Color(0xFFFFFBEB)
+                              ],
+                              borderColor: const Color(0xFFFCD34D),
+                              iconColor: _goldPrimary,
+                              titleColor: _goldDark,
+                              onTap: _openReferralBookingSheet,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 22),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Top Packages (by Bookings)',
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w900,
+                              color: _textInk,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                          InkWell(
+                            onTap: widget.onOpenPackages,
+                            borderRadius: BorderRadius.circular(8),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: 4, vertical: 2),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    'View All',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF334155),
+                                    ),
+                                  ),
+                                  SizedBox(width: 3),
+                                  Icon(Icons.arrow_forward_rounded,
+                                      size: 15, color: Color(0xFF334155)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      if (_topPackages.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                                color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: const Text(
+                            'No packages published yet. Tap "Create Package" to launch your first batch.',
+                            style: TextStyle(
+                                fontSize: 12.5, color: _textMuted),
+                            textAlign: TextAlign.center,
+                          ),
+                        )
+                      else
+                        ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _topPackages.length > 3
+                              ? 3
+                              : _topPackages.length,
+                          separatorBuilder: (_, __) =>
+                          const SizedBox(height: 11),
+                          itemBuilder: (_, index) => _buildTopPackageCard(
+                            pkg: _topPackages[index],
+                            rank: index + 1,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset(
+              'assets/images/logo1.png',
+              height: 36,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => const Icon(
+                Icons.mosque_rounded,
+                color: _emeraldDark,
+                size: 28,
+              ),
+            ),
+            const SizedBox(width: 8),
+            RichText(
+              text: const TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'UmrahaGo ',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      color: _emeraldDark,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  TextSpan(
+                    text: 'Agent',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w800,
+                      color: _goldPrimary,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAgencyLogoAvatar(String? logoUrl, String agencyName) {
+    final hasLogo = logoUrl != null && logoUrl.trim().isNotEmpty;
+    return Container(
+      width: 54,
+      height: 54,
+      decoration: BoxDecoration(
+        color: _emeraldDark,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFD4AF37), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: _emeraldDark.withValues(alpha: 0.15),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: hasLogo
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: ValueListenableBuilder<int>(
+                valueListenable: ApiService.agencyLogoVersion,
+                builder: (_, version, __) {
+                  final bustedUrl = logoUrl.contains('?')
+                      ? '$logoUrl&v=$version'
+                      : '$logoUrl?v=$version';
+                  return Image.network(
+                    bustedUrl,
+                    key: ValueKey('dash_hero_logo_$bustedUrl'),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => _buildFallbackLogo(agencyName),
+                  );
+                },
+              ),
+            )
+          : _buildFallbackLogo(agencyName),
+    );
+  }
+
+  Widget _buildFallbackLogo(String agencyName) {
+    final clean = agencyName.trim();
+    String initials = 'A';
+    if (clean.isNotEmpty) {
+      final parts = clean.split(RegExp(r'\s+'));
+      if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+        initials = '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+      } else {
+        initials = clean.substring(0, clean.length >= 2 ? 2 : 1).toUpperCase();
+      }
+    }
+    return Center(
+      child: Text(
+        initials,
+        style: const TextStyle(
+          color: Color(0xFFD4AF37),
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeroBanner({
+    required String agencyName,
+    required String agencyCode,
+    required int totalPkgs,
+    required int livePkgs,
+    required int draftPkgs,
+    String? agencyLogo,
+    String? subStatus,
+    String? subExpiry,
+  }) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.86),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.95),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: _emeraldDark.withValues(alpha: 0.10),
+            blurRadius: 20,
+            spreadRadius: 1,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(23),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Row(
+                  children: [
+                    const Expanded(flex: 3, child: SizedBox()),
+                    Expanded(
+                      flex: 5,
+                      child: Image.asset(
+                        'assets/images/kaaba_hero.jpg',
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [Color(0xFFFFFFFF), Color(0xFFDCFCE7)],
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned.fill(
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      stops: const [0.0, 0.52, 0.78, 1.0],
+                      colors: [
+                        Colors.white.withValues(alpha: 0.96),
+                        Colors.white.withValues(alpha: 0.88),
+                        Colors.white.withValues(alpha: 0.35),
+                        Colors.white.withValues(alpha: 0.05),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!_isLoadingAgentData && !_isKycApproved) ...[
-                      _buildKycStatusBanner(),
-                      const SizedBox(height: 12),
-                    ],
-                    if (!_isLoadingAgentData && _isKycApproved)
-                      AgentSubscriptionBanner(
-                        agencyData: _agencyProfile ?? widget.userData,
-                        onRenewTap: _openSubscriptionRenewalSheet,
-                      ),
-                    StaggeredAnimatedItem(
-                      index: 0,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.layers_rounded,
-                                  color: Color(0xFF16A34A),
-                                  size: 22,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFDCFCE7),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: const Color(0xFF86EFAC)
+                                        .withValues(alpha: 0.6),
+                                  ),
                                 ),
-                                const SizedBox(width: 6),
-                                Container(
-                                  height: 18,
-                                  width: 2.5,
-                                  color: const Color(0xFFD4AF37),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Overview ($_totalPackagesCount Pkgs • $_activePackagesCount Live • $_draftPackagesCount Draft)',
-                                    overflow: TextOverflow.ellipsis,
-                                    maxLines: 1,
-                                    style: const TextStyle(
-                                      color: AppColors.textPrimary,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.bold,
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.check_circle_rounded,
+                                        color: _emeraldMid, size: 13),
+                                    SizedBox(width: 5),
+                                    Text(
+                                      'Verified Agency Partner',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: _emeraldDark,
+                                      ),
                                     ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              const Text(
+                                'Assalamu Alaikum,',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF334155),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '$agencyName ($agencyCode)',
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                  color: _emeraldDark,
+                                  letterSpacing: -0.3,
+                                ),
+                                maxLines: 2,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        _buildAgencyLogoAvatar(agencyLogo, agencyName),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    // Full, Un-truncated Subscription Details Subtext
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Icon(Icons.workspace_premium_rounded,
+                              color: Color(0xFFB45309), size: 14),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            'Subscription: ${subStatus ?? "Launch Trial"} • Valid till ${subExpiry ?? "Launch Access"}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF475569),
+                              height: 1.3,
+                            ),
+                            softWrap: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      "Here's your business overview for ${_currentMonthYear()}",
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '$totalPkgs Pkgs • $livePkgs Live • $draftPkgs Draft',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: _textInk,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.circle,
+                                    color: Color(0xFFEF4444), size: 7),
+                                SizedBox(width: 4),
+                                Text(
+                                  'LIVE',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFFB91C1C),
+                                    letterSpacing: 0.3,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          const Animated3DLiveTag(),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    StaggeredAnimatedItem(
-                      index: 1,
-                      child: _isLoadingAgentData
-                          ? const AgentMetricsShimmer()
-                          : Row(
-                        children: [
-                          Expanded(
-                            child: AgentGlassMetricCard(
-                              title: 'Enquiries',
-                              value: _openEnquiriesCount.toString(),
-                              icon: Icons.mail_outline_rounded,
-                              titleColor: const Color(0xFF0369A1),
-                              bgGradientColors: const [
-                                Color(0xFFE0F2FE),
-                                Color(0xFFEFF6FF),
-                              ],
-                              borderColor: const Color(0xFF93C5FD),
-                              onTap: () => _showEnquiriesModal(context),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: AgentGlassMetricCard(
-                              title: 'Leads',
-                              value: _totalLeadsCount.toString(),
-                              icon: Icons.groups_outlined,
-                              titleColor: const Color(0xFFB45309),
-                              bgGradientColors: const [
-                                Color(0xFFFEF3C7),
-                                Color(0xFFFFFBEB),
-                              ],
-                              borderColor: const Color(0xFFFDE68A),
-                              onTap: () => _showAllLeadsModal(context),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: AgentGlassMetricCard(
-                              title: 'Bookings',
-                              value: _activeBookingsCount.toString(),
-                              icon: Icons.calendar_month_outlined,
-                              titleColor: const Color(0xFF15803D),
-                              bgGradientColors: const [
-                                Color(0xFFDCFCE7),
-                                Color(0xFFF0FDF4),
-                              ],
-                              borderColor: const Color(0xFF86EFAC),
-                              onTap: () => _showAllBookingsModal(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // TODAY'S TASKS: Shown ONLY when live Call-Back data has arrived and is non-empty!
-                    if (showTodaysCallBacks) ...[
-                      const SizedBox(height: 14),
-                      StaggeredAnimatedItem(
-                        index: 2,
-                        child: _buildLiveTodaysCallBackCard(),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    StaggeredAnimatedItem(
-                      index: 4,
-                      child: Row(
-                        children: [
-                          AgentQuickActionButton(
-                            title: isCreateLocked
-                                ? 'Unlock Packages'
-                                : 'Create Package',
-                            icon: isCreateLocked
-                                ? Icons.lock_open_rounded
-                                : Icons.add_rounded,
-                            bgColor: isCreateLocked
-                                ? const Color(0xFFFEF2F2)
-                                : const Color(0xFFE8F2EC),
-                            textColor: isCreateLocked
-                                ? const Color(0xFF991B1B)
-                                : const Color(0xFF064E3B),
-                            iconColor: isCreateLocked
-                                ? const Color(0xFFDC2626)
-                                : const Color(0xFF064E3B),
-                            borderColor: isCreateLocked
-                                ? const Color(0xFFFCA5A5)
-                                : const Color(0xFF86EFAC),
-                            onTap: () => _handleCreatePackageTap(context),
-                          ),
-                          const SizedBox(width: 10),
-                          AgentQuickActionButton(
-                            title: 'New Referral Booking',
-                            icon: Icons.confirmation_number_rounded,
-                            bgColor: const Color(0xFFFEF3C7),
-                            textColor: const Color(0xFFB45309),
-                            iconColor: const Color(0xFFD97706),
-                            borderColor: const Color(0xFFFDE68A),
-                            onTap: () async {
-                              showAgentNewBookingModal(context);
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    StaggeredAnimatedItem(
-                      index: 5,
-                      child: _isLoadingAgentData
-                          ? const SizedBox.shrink()
-                          : (_agentTopPackages.isEmpty
-                          ? _buildEmptyTopPackagesState(context)
-                          : TopPackagesByBookingsSection(
-                        agentTopPackages: List.from(_agentTopPackages),
-                      )),
-                    ),
-                    const SizedBox(height: 90),
                   ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Empty state shown when a fresh agent has 0 packages (no fallback/mock cards)
-  Widget _buildEmptyTopPackagesState(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Top Packages',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: AppColors.borderLight),
-          ),
-          child: Column(
-            children: [
-              const Icon(
-                Icons.inventory_2_outlined,
-                color: AppColors.primary,
-                size: 36,
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'No Packages Created Yet',
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Your top packages will appear here live once you publish your first Umrah package.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 14),
-              ElevatedButton.icon(
-                onPressed: () => _handleCreatePackageTap(context),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text(
-                  'Create First Package',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                 ),
               ),
             ],
           ),
         ),
-      ],
+      ),
     );
   }
 
-  /// Dynamic Today's Tasks section showing ONLY arrived Call-Back summary
-  Widget _buildLiveTodaysCallBackCard() {
-    final totalCb = _todaysCallbacks.length;
-
-    void openCallbacksScreen() {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => AgentCallbacksScreen(
-            userData: _agencyProfile,
-          ),
-        ),
-      ).then((_) => _loadLiveAgentData(silent: true));
-    }
-
+  Widget _buildKpiCard({
+    required String title,
+    required String value,
+    required String pillText,
+    required IconData icon,
+    required Color bgColor,
+    required Color borderColor,
+    required Color accentColor,
+    required Color pillBg,
+    VoidCallback? onTap,
+  }) {
     return InkWell(
-      onTap: openCallbacksScreen,
-      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
       child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.fromLTRB(11, 12, 10, 12),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFF0FDF4), Color(0xFFFFFFFF)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFF86EFAC), width: 1.2),
+          color: bgColor,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: borderColor, width: 1.2),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF064E3B).withValues(alpha: 0.07),
+              color: accentColor.withValues(alpha: 0.07),
               blurRadius: 10,
-              offset: const Offset(0, 3),
+              offset: const Offset(0, 4),
             ),
           ],
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.phone_callback_rounded,
-                      color: Color(0xFF064E3B),
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          "Today's Tasks • Call-Backs",
-                          style: TextStyle(
-                            color: Color(0xFF0F172A),
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        Text(
-                          '$totalCb scheduled call-back${totalCb == 1 ? '' : 's'} due — Tap to view details',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xFF064E3B),
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF064E3B),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '$totalCb Scheduled',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  const Icon(
-                    Icons.arrow_forward_ios_rounded,
-                    color: Colors.white,
-                    size: 11,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildKycStatusBanner() {
-    final status =
-    (_agencyProfile?['verification_status'] ?? 'Draft').toString();
-    final isPending = status == 'Pending_Review';
-    final reason = (_agencyProfile?['rejection_reason'] ?? '').toString();
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFBEB),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFFCD34D), width: 1.2),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            isPending
-                ? Icons.hourglass_top_rounded
-                : Icons.verified_user_outlined,
-            color: const Color(0xFFB45309),
-            size: 26,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  isPending
-                      ? 'Agency KYC Under Super Admin Review'
-                      : (status == 'Rejected'
-                      ? 'KYC Revision Needed'
-                      : (reason.isNotEmpty
-                      ? 'Additional Information Requested'
-                      : 'Complete 3-Step Agency KYC')),
-                  style: const TextStyle(
-                    color: Color(0xFF92400E),
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.bold,
+                Flexible(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: accentColor,
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(height: 2),
+                Icon(icon,
+                    color: accentColor.withValues(alpha: 0.78), size: 17),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
                 Text(
-                  isPending
-                      ? 'We are verifying your documents & office video. Pull down to refresh status.'
-                      : (reason.isNotEmpty
-                      ? reason
-                      : 'Upload agency details, GST/legal doc & office video to publish packages.'),
+                  value,
                   style: const TextStyle(
-                    color: Color(0xFFB45309),
-                    fontSize: 11,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    color: _textInk,
+                    height: 1.0,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 5, vertical: 2.5),
+                    decoration: BoxDecoration(
+                      color: pillBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      pillText,
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: accentColor,
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               ],
             ),
-          ),
-          if (!isPending) ...[
-            const SizedBox(width: 8),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const AgentRegistrationScreen(),
-                  ),
-                ).then((_) => _loadLiveAgentData());
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFB45309),
-                foregroundColor: Colors.white,
-                padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                minimumSize: Size.zero,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: const Text(
-                'Complete KYC',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-              ),
-            ),
           ],
-        ],
+        ),
       ),
     );
   }
 
-  void _handleCreatePackageTap(BuildContext context) {
-    if (!_isKycApproved) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFFB45309),
-          content: Text(
-            'Agency KYC must be Approved by Super Admin before publishing packages.',
+  Widget _buildActionTile({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required List<Color> bgGradient,
+    required Color borderColor,
+    required Color iconColor,
+    required Color titleColor,
+    VoidCallback? onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: bgGradient,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
           ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: borderColor, width: 1.3),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
-      );
-      return;
+        child: Column(
+          children: [
+            Icon(icon, color: iconColor, size: 28),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: titleColor,
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: _textMuted,
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopPackageCard({required JsonMap pkg, required int rank}) {
+    final name =
+    (pkg['pkg_name'] ?? pkg['title'] ?? 'Umrah Package').toString();
+    final dur =
+        int.tryParse('${pkg['trip_duration'] ?? pkg['duration_days'] ?? 0}') ??
+            0;
+    final displayTitle = dur > 0 ? '$name - $dur Days' : name;
+    final bookingCount = int.tryParse('${pkg['booking_count'] ?? 0}') ?? 0;
+    final price = _formatINR(pkg['package_price'] ?? pkg['price']);
+
+    Color bg = const Color(0xFFFFFBEB);
+    Color border = const Color(0xFFFCD34D);
+    Color subText = const Color(0xFFB45309);
+    Color medalBg = const Color(0xFFFEF3C7);
+    Color medalColor = const Color(0xFFD97706);
+
+    if (rank == 2) {
+      bg = const Color(0xFFF0F9FF);
+      border = const Color(0xFFBAE6FD);
+      subText = const Color(0xFF0369A1);
+      medalBg = const Color(0xFFE0F2FE);
+      medalColor = const Color(0xFF0284C7);
+    } else if (rank >= 3) {
+      bg = const Color(0xFFECFDF5);
+      border = const Color(0xFFA7F3D0);
+      subText = const Color(0xFF047857);
+      medalBg = const Color(0xFFD1FAE5);
+      medalColor = const Color(0xFF059669);
     }
 
-    if (_planState.isPackageCreationLocked) {
-      _openSubscriptionRenewalSheet();
-      return;
-    }
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) =>
-            CreatePackageScreen(userData: _agencyProfile ?? widget.userData),
+    return InkWell(
+      onTap: widget.onOpenBookings ?? widget.onOpenPackages,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: border, width: 1.3),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    displayTitle,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                      color: _textInk,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$bookingCount Booking${bookingCount == 1 ? '' : 's'} • $price/p',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: subText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                if (rank <= 2)
+                  Positioned(
+                    bottom: -6,
+                    child: Icon(
+                      Icons.bookmark_rounded,
+                      size: 16,
+                      color: medalColor.withValues(alpha: 0.75),
+                    ),
+                  ),
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: medalBg,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: medalColor.withValues(alpha: 0.65),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Center(
+                    child: Text(
+                      '$rank',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: medalColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
-    ).then((_) => _loadLiveAgentData());
-  }
-
-  void _showEnquiriesModal(BuildContext context) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => AgentEnquiriesScreen(userData: _agencyProfile),
-      ),
-    ).then((_) => _loadLiveAgentData());
-  }
-
-  void _showAllLeadsModal(BuildContext context) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => AgentLeadsScreen(userData: _agencyProfile),
-      ),
-    ).then((_) => _loadLiveAgentData());
-  }
-
-  void _showAllBookingsModal(BuildContext context) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => AgentBookingsScreen(userData: _agencyProfile),
-      ),
-    ).then((_) => _loadLiveAgentData());
+    );
   }
 }

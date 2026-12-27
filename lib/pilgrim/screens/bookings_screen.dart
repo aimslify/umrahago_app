@@ -28,6 +28,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   final ScrollController _categoryScrollController = ScrollController();
 
   bool _isLoading = true;
+  bool _isSyncingJourneys = false;
   bool _hasPilgrimToken = false;
   JsonMap _counters = <String, dynamic>{
     'total': 0,
@@ -64,6 +65,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   void initState() {
     super.initState();
     ApiService.authStateVersion.addListener(_onGlobalAuthChanged);
+    ApiService.pilgrimJourneysVersion.addListener(_onJourneysChanged);
     _syncAuthAndLoadJourneys();
   }
 
@@ -78,12 +80,18 @@ class _BookingsScreenState extends State<BookingsScreen> {
   @override
   void dispose() {
     ApiService.authStateVersion.removeListener(_onGlobalAuthChanged);
+    ApiService.pilgrimJourneysVersion.removeListener(_onJourneysChanged);
     _pageController.dispose();
     _categoryScrollController.dispose();
     super.dispose();
   }
 
   void _onGlobalAuthChanged() {
+    _syncAuthAndLoadJourneys();
+  }
+
+  void _onJourneysChanged() {
+    if (!mounted || _isSyncingJourneys) return;
     _syncAuthAndLoadJourneys();
   }
 
@@ -97,15 +105,15 @@ class _BookingsScreenState extends State<BookingsScreen> {
         item['logo'] ??
         (item['agency'] is Map
             ? (item['agency']['agency_logo_url'] ??
-                item['agency']['agency_logo'] ??
-                item['agency']['logo_url'] ??
-                item['agency']['logo'])
+            item['agency']['agency_logo'] ??
+            item['agency']['logo_url'] ??
+            item['agency']['logo'])
             : null) ??
         (item['package'] is Map
             ? (item['package']['agency_logo_url'] ??
-                item['package']['agency_logo'] ??
-                item['package']['logo_url'] ??
-                item['package']['logo'])
+            item['package']['agency_logo'] ??
+            item['package']['logo_url'] ??
+            item['package']['logo'])
             : null) ??
         (item['lead'] is Map
             ? (item['lead']['agency_logo_url'] ?? item['lead']['logo_url'])
@@ -133,28 +141,34 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   Future<void> _syncAuthAndLoadJourneys() async {
-    final loggedIn = await ApiService.isLoggedIn(role: 'pilgrim');
-    if (!mounted) return;
+    if (_isSyncingJourneys) return;
+    _isSyncingJourneys = true;
+    try {
+      final loggedIn = await ApiService.isLoggedIn(role: 'pilgrim');
+      if (!mounted) return;
 
-    if (!loggedIn) {
+      if (!loggedIn) {
+        setState(() {
+          _hasPilgrimToken = false;
+          _journeys = <JsonMap>[];
+          _counters = <String, dynamic>{
+            'total': 0,
+            'in_progress': 0,
+            'completed': 0,
+            'cancelled': 0,
+          };
+          _isLoading = false;
+        });
+        return;
+      }
+
       setState(() {
-        _hasPilgrimToken = false;
-        _journeys = <JsonMap>[];
-        _counters = <String, dynamic>{
-          'total': 0,
-          'in_progress': 0,
-          'completed': 0,
-          'cancelled': 0,
-        };
-        _isLoading = false;
+        _hasPilgrimToken = true;
       });
-      return;
+      await _loadJourneys();
+    } finally {
+      _isSyncingJourneys = false;
     }
-
-    setState(() {
-      _hasPilgrimToken = true;
-    });
-    await _loadJourneys();
   }
 
   Future<void> _loadJourneys() async {
@@ -778,7 +792,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
                             pkgName: pkgName,
                             viaWhatsApp: false,
                           ),
-                          icon: const Icon(Icons.call_outlined, size: 15),
+                          icon:
+                          const Icon(Icons.call_outlined, size: 15),
                           label: const Text(
                             'Call',
                             style: TextStyle(
@@ -807,7 +822,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
                             pkgName: pkgName,
                             viaWhatsApp: true,
                           ),
-                          icon: const Icon(Icons.chat_outlined, size: 15),
+                          icon:
+                          const Icon(Icons.chat_outlined, size: 15),
                           label: const Text(
                             'WhatsApp',
                             style: TextStyle(

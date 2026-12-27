@@ -9,10 +9,14 @@ import 'package:hugeicons/hugeicons.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../agent/screens/agent_analytics_screen.dart';
+import '../agent/screens/agent_bookings_screen.dart';
 import '../agent/screens/agent_dashboard_screen.dart';
+import '../agent/screens/agent_enquiries_screen.dart';
+import '../agent/screens/agent_leads_screen.dart';
 import '../agent/screens/agent_packages_screen.dart';
 import '../agent/screens/agent_profile_screen.dart';
 import '../agent/screens/agent_registration_screen.dart';
+import '../agent/screens/create_package_screen.dart';
 import '../models/user_role.dart';
 import '../pilgrim/screens/ai_assistant_screen.dart';
 import '../pilgrim/screens/bookings_screen.dart';
@@ -86,6 +90,8 @@ class MainNavigationScreen extends StatefulWidget {
 }
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
   int _currentIndex = 0;
   late UserRole _currentRole;
   JsonMap? _currentUserData;
@@ -131,7 +137,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         return;
       }
 
-      // Immediately flip out of guest state so tab taps are never blocked while profile loads
       if (_isGuestPilgrim) {
         setState(() {
           _currentUserData = <String, dynamic>{
@@ -143,7 +148,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       }
 
       final freshProfile = await ApiService.fetchPilgrimProfileOnly();
-      if (freshProfile != null && mounted && _currentRole == UserRole.pilgrimUser) {
+      if (freshProfile != null &&
+          mounted &&
+          _currentRole == UserRole.pilgrimUser) {
         setState(() {
           _currentUserData = <String, dynamic>{
             ...freshProfile,
@@ -305,7 +312,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
 
     if (targetIndex == 1) {
-      // Check BOTH memory state AND live saved Pilgrim token so logging in from Profile NEVER prompts twice!
       final hasSavedPilgrimToken =
       await ApiService.isLoggedIn(role: 'pilgrim');
       if (!mounted) return;
@@ -455,7 +461,43 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     return <Widget>[
       AgentDashboardScreen(
         userData: _currentUserData,
-        onSwitchToPilgrimMode: () => _switchUserRole(UserRole.pilgrimUser),
+        onMenuTap: () => _scaffoldKey.currentState?.openDrawer(),
+        onNotificationTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => AgentEnquiriesScreen(userData: _currentUserData),
+            ),
+          );
+        },
+        onOpenPackages: () => setState(() => _currentIndex = 1),
+        onOpenEnquiries: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => AgentEnquiriesScreen(userData: _currentUserData),
+            ),
+          );
+        },
+        onOpenLeads: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => AgentLeadsScreen(userData: _currentUserData),
+            ),
+          );
+        },
+        onOpenBookings: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => AgentBookingsScreen(userData: _currentUserData),
+            ),
+          );
+        },
+        onOpenCreatePackage: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => CreatePackageScreen(userData: _currentUserData),
+            ),
+          );
+        },
       ),
       AgentPackagesScreen(
         userData: _currentUserData,
@@ -517,6 +559,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
 
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: AppColors.background,
       extendBody: true,
       drawer: _buildAppDrawer(),

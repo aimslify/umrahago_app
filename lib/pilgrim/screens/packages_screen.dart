@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
@@ -290,157 +291,182 @@ class _PackagesScreenState extends State<PackagesScreen> {
 
     return Container(
       color: AppColors.background,
-      child: Column(
+      child: Stack(
         children: [
-          // Shared Modern Top App Bar
-          UmrahAppBar(
-            currentLocation: 'Bengaluru, India',
-            onLocationTap: () {},
-            onNotificationTap: () {},
-            notificationCount: 3,
-          ),
-
-          // Body Container with Swipeable PageView
-          Expanded(
-            child: Container(
-              width: double.infinity,
-              decoration: const BoxDecoration(
-                color: AppColors.background,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+          Column(
+            children: [
+              // Shared Modern Top App Bar
+              UmrahAppBar(
+                currentLocation: 'Bengaluru, India',
+                onLocationTap: () {},
+                onNotificationTap: () {},
+                notificationCount: 3,
               ),
-              child: Column(
-                children: [
-                  const SizedBox(height: 12),
 
-                  // Full-Width City Search Bar for Pilgrim Users
-                  _buildCitySearchBar(),
-
-                  const SizedBox(height: 10),
-
-                  // Category Filter Chips (Auto-scrolls when swiping!)
-                  _buildCategoryFilters(),
-
-                  const SizedBox(height: 10),
-
-                  // Swipeable Left-to-Right PageView Content
-                  Expanded(
-                    child: PageView.builder(
-                      controller: _pageController,
-                      itemCount: _categories.length,
-                      onPageChanged: (index) {
-                        setState(() {
-                          _currentCategoryIndex = index;
-                        });
-                        _scrollToActiveCategoryChip(index); // Auto-scrolls chip bar!
-                      },
-                      itemBuilder: (context, catIndex) {
-                        final categoryLabel = (_categories[catIndex]['label'] ?? '').toString();
-                        final filteredList = _packagesList.where((p) {
-                          final matchesCategory = categoryLabel == 'All Packages' ||
-                              (p['category'] ?? '').toString() == categoryLabel;
-
-                          final departureCity = (p['departureCity'] ?? '').toString().toLowerCase();
-                          final departureState = (p['departureState'] ?? '').toString().toLowerCase();
-                          final title = (p['title'] ?? '').toString().toLowerCase();
-                          final location = (p['location'] ?? '').toString().toLowerCase();
-
-                          final matchesSearch = _searchQuery.isEmpty ||
-                              departureCity.contains(_searchQuery) ||
-                              departureState.contains(_searchQuery) ||
-                              title.contains(_searchQuery) ||
-                              location.contains(_searchQuery);
-
-                          return matchesCategory && matchesSearch;
-                        }).toList();
-
-                        return SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Column(
-                            children: [
-                              if (_isLoadingPackages) ...[
-                                const PackageCardShimmer(),
-                                const PackageCardShimmer(),
-                                const PackageCardShimmer(),
-                              ] else if (filteredList.isEmpty)
-                                Container(
-                                  padding: const EdgeInsets.all(24),
-                                  margin: const EdgeInsets.symmetric(vertical: 20),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.surface,
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(color: AppColors.borderLight),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      const Icon(
-                                        Icons.search_off_rounded,
-                                        color: AppColors.textSecondary,
-                                        size: 48,
-                                      ),
-                                      const SizedBox(height: 12),
-                                      const Text(
-                                        'No Packages Found',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'No packages match "$_searchQuery" under $categoryLabel.',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 14),
-                                      ElevatedButton(
-                                        onPressed: () {
-                                          _searchController.clear();
-                                          setState(() {
-                                            _searchQuery = '';
-                                            _currentCategoryIndex = 0;
-                                          });
-                                          _scrollToActiveCategoryChip(0);
-                                          if (_pageController.hasClients) {
-                                            _pageController.animateToPage(
-                                              0,
-                                              duration: const Duration(milliseconds: 300),
-                                              curve: Curves.easeInOut,
-                                            );
-                                          }
-                                        },
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppColors.primary,
-                                          foregroundColor: Colors.white,
-                                        ),
-                                        child: const Text('Reset Search & Filters'),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              else
-                                ...filteredList.map((item) =>
-                                    _buildPackageCard(item, screenWidth)),
-
-                              const SizedBox(height: 12),
-
-                              // Bottom Trust Guarantee Badges Row
-                              _buildTrustBadgesRow(),
-
-                              const SizedBox(height: 80), // Space for floating nav bar
-                            ],
-                          ),
-                        );
-                      },
-                    ),
+              // Body Container with Swipeable PageView
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  decoration: const BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(22)),
                   ),
-                ],
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 12),
+
+                      // Full-Width City Search Bar for Pilgrim Users
+                      _buildCitySearchBar(),
+
+                      const SizedBox(height: 10),
+
+                      // Category Filter Chips (Auto-scrolls when swiping!)
+                      _buildCategoryFilters(),
+
+                      const SizedBox(height: 10),
+
+                      // Swipeable Left-to-Right PageView Content
+                      Expanded(
+                        child: PageView.builder(
+                          controller: _pageController,
+                          itemCount: _categories.length,
+                          onPageChanged: (index) {
+                            setState(() {
+                              _currentCategoryIndex = index;
+                            });
+                            _scrollToActiveCategoryChip(index);
+                          },
+                          itemBuilder: (context, catIndex) {
+                            final categoryLabel =
+                                (_categories[catIndex]['label'] ?? '')
+                                    .toString();
+                            final filteredList = _packagesList.where((p) {
+                              final matchesCategory =
+                                  categoryLabel == 'All Packages' ||
+                                      (p['category'] ?? '').toString() ==
+                                          categoryLabel;
+
+                              final departureCity = (p['departureCity'] ?? '')
+                                  .toString()
+                                  .toLowerCase();
+                              final departureState =
+                                  (p['departureState'] ?? '')
+                                      .toString()
+                                      .toLowerCase();
+                              final title =
+                                  (p['title'] ?? '').toString().toLowerCase();
+                              final location = (p['location'] ?? '')
+                                  .toString()
+                                  .toLowerCase();
+
+                              final matchesSearch = _searchQuery.isEmpty ||
+                                  departureCity.contains(_searchQuery) ||
+                                  departureState.contains(_searchQuery) ||
+                                  title.contains(_searchQuery) ||
+                                  location.contains(_searchQuery);
+
+                              return matchesCategory && matchesSearch;
+                            }).toList();
+
+                            return SingleChildScrollView(
+                              physics: const BouncingScrollPhysics(),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
+                              child: Column(
+                                children: [
+                                  if (_isLoadingPackages) ...[
+                                    const PackageCardShimmer(),
+                                    const PackageCardShimmer(),
+                                    const PackageCardShimmer(),
+                                  ] else if (filteredList.isEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.all(24),
+                                      margin: const EdgeInsets.symmetric(
+                                          vertical: 20),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.surface,
+                                        borderRadius:
+                                            BorderRadius.circular(16),
+                                        border: Border.all(
+                                            color: AppColors.borderLight),
+                                      ),
+                                      child: Column(
+                                        children: [
+                                          const Icon(
+                                            Icons.search_off_rounded,
+                                            color: AppColors.textSecondary,
+                                            size: 48,
+                                          ),
+                                          const SizedBox(height: 12),
+                                          const Text(
+                                            'No Packages Found',
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'No packages match "$_searchQuery" under $categoryLabel.',
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 14),
+                                          ElevatedButton(
+                                            onPressed: () {
+                                              _searchController.clear();
+                                              setState(() {
+                                                _searchQuery = '';
+                                                _currentCategoryIndex = 0;
+                                              });
+                                              _scrollToActiveCategoryChip(0);
+                                              if (_pageController.hasClients) {
+                                                _pageController.animateToPage(
+                                                  0,
+                                                  duration: const Duration(
+                                                      milliseconds: 300),
+                                                  curve: Curves.easeInOut,
+                                                );
+                                              }
+                                            },
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor:
+                                                  AppColors.primary,
+                                              foregroundColor: Colors.white,
+                                            ),
+                                            child: const Text(
+                                                'Reset Search & Filters'),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  else
+                                    ...filteredList.map((item) =>
+                                        _buildPackageCard(item, screenWidth)),
+
+                                  const SizedBox(height: 12),
+
+                                  // Bottom Trust Guarantee Badges Row
+                                  _buildTrustBadgesRow(),
+
+                                  const SizedBox(
+                                      height: 110),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ],
       ),

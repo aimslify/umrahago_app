@@ -76,124 +76,42 @@ class AgentDashboardSliverHeaderDelegate extends SliverPersistentHeaderDelegate 
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   // Left: Hamburger Menu Icon in Circle
-                  InkWell(
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          backgroundColor: AppColors.primary,
-                          content: Text('Menu Opened'),
-                        ),
-                      );
-                    },
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFE8DCCB)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.03),
-                            blurRadius: 4,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.menu_rounded,
-                        color: Color(0xFF064E3B),
-                        size: 20,
-                      ),
-                    ),
-                  ),
-
-                  // Center: Crescent Mosque Logo + UmrahaGO Agent Title
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const CrescentMosqueLogo(size: 42),
-                      const SizedBox(width: 8),
-                      RichText(
-                        text: const TextSpan(
-                          children: [
-                            TextSpan(
-                              text: 'UmrahaGO ',
-                              style: TextStyle(
-                                color: Color(0xFF064E3B), // Deep Emerald
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 0.2,
-                              ),
-                            ),
-                            TextSpan(
-                              text: 'Agent',
-                              style: TextStyle(
-                                color: Color(0xFFB45309), // Warm Metallic Gold
-                                fontSize: 19,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 0.2,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  // Right: Bell Notification Icon with Red Badge Count
-                  InkWell(
-                    onTap: onNotificationTap,
-                    borderRadius: BorderRadius.circular(20),
-                    child: Stack(
-                      clipBehavior: Clip.none,
+                  // Center: Logo1 Image + UmrahaGO Agent Title
+                  Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(7),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0xFFE8DCCB)),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.03),
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
+                        Image.asset(
+                          'assets/images/logo1.png',
+                          height: 36,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const CrescentMosqueLogo(size: 40),
+                        ),
+                        const SizedBox(width: 8),
+                        RichText(
+                          text: const TextSpan(
+                            children: [
+                              TextSpan(
+                                text: 'UmrahaGO ',
+                                style: TextStyle(
+                                  color: Color(0xFF064E3B), // Deep Emerald
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 0.2,
+                                ),
+                              ),
+                              TextSpan(
+                                text: 'Agent',
+                                style: TextStyle(
+                                  color: Color(0xFFB45309), // Warm Metallic Gold
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 0.2,
+                                ),
                               ),
                             ],
                           ),
-                          child: const Icon(
-                            Icons.notifications_none_rounded,
-                            color: Color(0xFF064E3B),
-                            size: 20,
-                          ),
                         ),
-                        if (notificationCount > 0)
-                          Positioned(
-                            right: 0,
-                            top: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(3.5),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFDC2626),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 1.5),
-                              ),
-                              constraints: const BoxConstraints(
-                                minWidth: 15,
-                                minHeight: 15,
-                              ),
-                              child: Text(
-                                '$notificationCount',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
                       ],
                     ),
                   ),

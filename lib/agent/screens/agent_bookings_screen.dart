@@ -25,6 +25,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
   List<JsonMap> _activePackages = <JsonMap>[];
   String _selectedPackageTitle = 'All Packages';
   String _selectedStatusFilter = 'All';
+  String _selectedSourceFilter = 'All'; // All | App | Referral
 
   List<JsonMap> _allBookings = <JsonMap>[];
   final Map<int, bool> _updatingBookingMap = <int, bool>{};
@@ -32,13 +33,19 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
   @override
   void initState() {
     super.initState();
+    ApiService.agentCrmVersion.addListener(_onCrmChanged);
     _loadDataFromDb();
   }
 
   @override
   void dispose() {
+    ApiService.agentCrmVersion.removeListener(_onCrmChanged);
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onCrmChanged() {
+    if (mounted) _loadDataFromDb();
   }
 
   String _normalizeWhatsAppDigits(String? rawMobile) {
@@ -74,6 +81,16 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
     return '$dd ${months[parsed.month - 1]} ${parsed.year}';
   }
 
+  String _normalizeBookingSource(dynamic rawSource) {
+    final src = (rawSource ?? 'App').toString().trim().toLowerCase();
+    if (src.contains('referral') ||
+        src.contains('offline') ||
+        src.contains('walk')) {
+      return 'Referral';
+    }
+    return 'App';
+  }
+
   JsonMap _normalizeBookingRow(JsonMap raw) {
     final bid = int.tryParse('${raw['booking_id'] ?? raw['id'] ?? 0}') ?? 0;
     final code =
@@ -98,7 +115,8 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
     final depDate = _formatReadableDate(
         (raw['dept_date'] ?? raw['departure_date'])?.toString());
     final status = (raw['booking_status'] ?? 'Confirmed').toString();
-    final source = (raw['booking_source'] ?? 'App').toString();
+    final source =
+    _normalizeBookingSource(raw['source_label'] ?? raw['booking_source']);
 
     return <String, dynamic>{
       ...raw,
@@ -116,6 +134,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
       'departure_date_display': depDate,
       'booking_status': status,
       'booking_source': source,
+      'source_label': source,
     };
   }
 
@@ -280,6 +299,14 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
           .toList();
     }
 
+    if (_selectedSourceFilter != 'All') {
+      list = list
+          .where((b) =>
+      (b['booking_source'] ?? '').toString().toLowerCase() ==
+          _selectedSourceFilter.toLowerCase())
+          .toList();
+    }
+
     final query = _searchController.text.trim().toLowerCase();
     final queryDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
     if (query.isNotEmpty) {
@@ -305,48 +332,128 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
       'Completed',
       'Cancelled',
     ];
+    const List<String> sources = <String>[
+      'All',
+      'App',
+      'Referral',
+    ];
+
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Filter by Booking Status',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF064E3B),
-              ),
-            ),
-            const SizedBox(height: 10),
-            ...statuses.map(
-                  (st) => ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  _selectedStatusFilter == st
-                      ? Icons.radio_button_checked_rounded
-                      : Icons.radio_button_off_rounded,
-                  color: AppColors.primary,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Filter by Booking Source',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF064E3B),
                 ),
-                title: Text(
-                  st == 'All' ? 'All Bookings' : st,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                onTap: () {
-                  setState(() => _selectedStatusFilter = st);
-                  Navigator.pop(ctx);
-                },
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: sources.map((src) {
+                  final selected = _selectedSourceFilter == src;
+                  return ChoiceChip(
+                    label: Text(
+                      src == 'All' ? 'All Sources' : src,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? Colors.white : const Color(0xFF334155),
+                      ),
+                    ),
+                    selected: selected,
+                    selectedColor: AppColors.primary,
+                    backgroundColor: const Color(0xFFF1F5F9),
+                    onSelected: (_) {
+                      setState(() => _selectedSourceFilter = src);
+                      setSheetState(() {});
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Filter by Booking Status',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF064E3B),
+                ),
+              ),
+              const SizedBox(height: 6),
+              ...statuses.map(
+                    (st) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    _selectedStatusFilter == st
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_off_rounded,
+                    color: AppColors.primary,
+                  ),
+                  title: Text(
+                    st == 'All' ? 'All Bookings' : st,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    setState(() => _selectedStatusFilter = st);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildBookingSourceBadge(String source) {
+    final isReferral = source.toLowerCase() == 'referral';
+
+    final Color bgColor =
+    isReferral ? const Color(0xFFFEF3C7) : const Color(0xFFE0F2FE);
+    final Color borderColor =
+    isReferral ? const Color(0xFFFDE68A) : const Color(0xFF7DD3FC);
+    final Color textColor =
+    isReferral ? const Color(0xFFB45309) : const Color(0xFF0369A1);
+    final IconData icon =
+    isReferral ? Icons.group_add_rounded : Icons.smartphone_rounded;
+    final String label = isReferral ? 'Referral' : 'App';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor, width: 1.0),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: textColor),
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              color: textColor,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -382,7 +489,6 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                     children: [
                       _buildFilterAndSearchRow(),
                       const SizedBox(height: 16),
-
                       if (_filteredBookings.isEmpty)
                         Container(
                           width: double.infinity,
@@ -412,7 +518,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                               Text(
                                 _allBookings.isEmpty
                                     ? 'Confirm a Lead (Full Docs + Full Paid) or add a New Referral Booking from Dashboard.'
-                                    : 'Try resetting your package or status filter.',
+                                    : 'Try resetting your package, source, or status filter.',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   color: Color(0xFF64748B),
@@ -434,7 +540,6 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
                                 _filteredBookings[index]);
                           },
                         ),
-
                       const SizedBox(height: 30),
                     ],
                   ),
@@ -477,48 +582,6 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
               ),
             ],
           ),
-          InkWell(
-            onTap: _loadDataFromDb,
-            borderRadius: BorderRadius.circular(12),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: const Icon(
-                    Icons.notifications_none_rounded,
-                    color: Color(0xFF064E3B),
-                    size: 22,
-                  ),
-                ),
-                if (confirmedCount > 0)
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF15803D),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Text(
-                        '$confirmedCount',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -539,6 +602,8 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
       'All Packages',
       ...titleSet,
     ];
+    final hasActiveFilter =
+        _selectedStatusFilter != 'All' || _selectedSourceFilter != 'All';
 
     return Column(
       children: [
@@ -603,14 +668,14 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
               child: Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: _selectedStatusFilter == 'All'
-                      ? Colors.white
-                      : const Color(0xFFDCFCE7),
+                  color: hasActiveFilter
+                      ? const Color(0xFFDCFCE7)
+                      : Colors.white,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: _selectedStatusFilter == 'All'
-                        ? const Color(0xFFCBD5E1)
-                        : const Color(0xFF16A34A),
+                    color: hasActiveFilter
+                        ? const Color(0xFF16A34A)
+                        : const Color(0xFFCBD5E1),
                     width: 1.2,
                   ),
                 ),
@@ -693,64 +758,49 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding:
-                const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusBg,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: statusBorder),
-                ),
-                child: Text(
-                  bookingCode,
-                  style: TextStyle(
-                    color: statusColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+              // Left Column: Source Badge (Referral / App) ABOVE Booking ID
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildBookingSourceBadge(source),
+                  const SizedBox(height: 5),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: statusBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: statusBorder),
+                    ),
+                    child: Text(
+                      bookingCode,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            pilgrimName,
-                            style: const TextStyle(
-                              color: Color(0xFF0F172A),
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (source == 'Referral') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 1.5),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFEF3C7),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Text(
-                              'Referral',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFFB45309),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+                    Text(
+                      pilgrimName,
+                      style: const TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Row(
                       children: [
                         const HugeIcon(
@@ -814,9 +864,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 10),
-
           RichText(
             text: TextSpan(
               children: [
@@ -839,9 +887,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 4),
-
           RichText(
             text: TextSpan(
               children: [
@@ -880,9 +926,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 4),
-
           RichText(
             text: TextSpan(
               children: [
@@ -905,9 +949,7 @@ class _AgentBookingsScreenState extends State<AgentBookingsScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 10),
-
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [

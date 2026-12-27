@@ -58,14 +58,14 @@ class _ProgressMultipartRequest extends http.MultipartRequest {
 
 class ApiService {
   // MODE 1: LOCAL FLASK PYTHON API (Port 5000 - UmrahaGo V2 Backend)
-  // static AppEnvironment _activeEnv = AppEnvironment.localFlask;
-  // static bool useProductionMode = false;
-  // static String activeBaseUrl = 'http://10.0.2.2:5000';
+  static AppEnvironment _activeEnv = AppEnvironment.localFlask;
+  static bool useProductionMode = false;
+  static String activeBaseUrl = 'http://10.0.2.2:5000';
 
   // MODE 2: PRODUCTION VPS MODE (Uncomment below for Live Prod)
-  static AppEnvironment _activeEnv = AppEnvironment.production;
-  static bool useProductionMode = true;
-  static String activeBaseUrl = 'https://api.umrahago.com';
+  // static AppEnvironment _activeEnv = AppEnvironment.production;
+  // static bool useProductionMode = true;
+  // static String activeBaseUrl = 'https://api.umrahago.com';
 
   static String localXamppUrl = 'http://localhost:8080/umrahago_api';
   static String localFlaskUrl = 'http://10.0.2.2:5000';
@@ -110,6 +110,7 @@ class ApiService {
   // Reactive cross-tab broadcast notifiers
   static final IntNotifier authStateVersion = IntNotifier(0);
   static final IntNotifier wishlistVersion = IntNotifier(0);
+  static final IntNotifier pilgrimJourneysVersion = IntNotifier(0);
   static final IntNotifier agentCrmVersion = IntNotifier(0);
   static final IntNotifier agencyLogoVersion = IntNotifier(0);
 
@@ -854,7 +855,6 @@ class ApiService {
     bool forcePublicMarketplace = false,
   }) async {
     // STRICT AGENT ISOLATION: In Agent Mode, only return packages created by the logged-in agent.
-    // Even if 0 packages exist, return [] immediately without falling through to public packages.
     if (!forcePublicMarketplace && activeRole == 'agent') {
       return await fetchAgentOwnPackages();
     }
@@ -1077,7 +1077,12 @@ class ApiService {
       requiresAuth: true,
       roleOverride: 'pilgrim',
     );
-    return data != null && data['success'] == true;
+    final ok = data != null && data['success'] == true;
+    if (ok) {
+      pilgrimJourneysVersion.value++;
+      agentCrmVersion.value++;
+    }
+    return ok;
   }
 
   static Future<JsonMap> fetchPilgrimJourneys() async {
@@ -1205,7 +1210,6 @@ class ApiService {
         return null;
       }
 
-      // Compute combined byte size across selected docs + video for smooth 0..100% progress bar
       int docsBytes = 0;
       for (final f in [ownerPhoto, agencyLogo, gstCert, legalDoc]) {
         if (f != null && await f.exists()) {
@@ -1216,9 +1220,6 @@ class ApiService {
       final int videoBytes = hasVideo ? await officeVideo.length() : 0;
       final int grandTotalBytes = docsBytes + videoBytes;
 
-      // ----------------------------------------------------------------------
-      // PHASE 1: Upload the 4 lightweight KYC documents/images first (~1-2 MB)
-      // ----------------------------------------------------------------------
       final bool hasAnyDoc = ownerPhoto != null ||
           agencyLogo != null ||
           gstCert != null ||
@@ -1243,7 +1244,6 @@ class ApiService {
 
         docReq.headers['Authorization'] = 'Bearer $token';
         docReq.headers['X-Client-Platform'] = 'app';
-        // Only finalize review in Phase 1 if no new video file is being streamed in Phase 2
         docReq.fields['submit_for_review'] =
         (submitForReview && !hasVideo) ? '1' : '0';
 
@@ -1285,10 +1285,7 @@ class ApiService {
         return latestResponse;
       }
 
-      // ----------------------------------------------------------------------
-      // PHASE 2: Stream the heavy 120s video in safe 4 MB binary chunks
-      // ----------------------------------------------------------------------
-      const int chunkSize = 4 * 1024 * 1024; // 4 MB per HTTP request
+      const int chunkSize = 4 * 1024 * 1024;
       final int totalChunks =
       videoBytes == 0 ? 1 : ((videoBytes + chunkSize - 1) ~/ chunkSize);
       final String uploadId =
@@ -1310,7 +1307,6 @@ class ApiService {
           http.Response? chunkRes;
           Object? lastChunkErr;
 
-          // Automatic 2x retry per 4 MB chunk in case USB/4G blips momentarily
           for (int attempt = 0; attempt < 3; attempt++) {
             try {
               chunkRes = await client
@@ -1337,7 +1333,8 @@ class ApiService {
           }
 
           if (chunkRes == null) {
-            lastError = 'Network interrupted on video chunk ${idx + 1}/$totalChunks: $lastChunkErr';
+            lastError =
+            'Network interrupted on video chunk ${idx + 1}/$totalChunks: $lastChunkErr';
             return null;
           }
 
@@ -1393,15 +1390,20 @@ class ApiService {
       for (final e in list) {
         if (e is! Map) continue;
         final m = JsonMap.from(e);
-        final meters = int.tryParse('${m['distance_meters'] ?? 250}') ?? 250;
-        final label =
-        (m['walking_distance_label'] ?? '${meters}m to Haram').toString();
+        final meters = int.tryParse('${m['distance_meters'] ?? 0}') ?? 0;
+        final label = (m['walking_distance_label'] ??
+            m['walking_distance'] ??
+            m['distance'] ??
+            (meters > 0 ? '${meters}m' : ''))
+            .toString()
+            .trim();
         out.add({
           'id': m['id'],
           'hotel_name': m['hotel_name'],
           'name': m['hotel_name'],
           'distance_meters': meters,
           'walking_distance': label,
+          'walking_distance_label': label,
           'distance': label,
         });
       }
@@ -1463,7 +1465,7 @@ class ApiService {
   }) async {
     int extractMeters(String raw) {
       final match = RegExp(r'(\d+)').firstMatch(raw);
-      return match != null ? (int.tryParse(match.group(1)!) ?? 300) : 300;
+      return match != null ? (int.tryParse(match.group(1)!) ?? 0) : 0;
     }
 
     final starInt = int.tryParse(
@@ -1608,7 +1610,10 @@ class ApiService {
       roleOverride: 'agent',
     );
     final ok = res != null && res['success'] == true;
-    if (ok) agentCrmVersion.value++;
+    if (ok) {
+      agentCrmVersion.value++;
+      pilgrimJourneysVersion.value++;
+    }
     return ok;
   }
 
@@ -1620,7 +1625,10 @@ class ApiService {
       roleOverride: 'agent',
     );
     final ok = res != null && res['success'] == true;
-    if (ok) agentCrmVersion.value++;
+    if (ok) {
+      agentCrmVersion.value++;
+      pilgrimJourneysVersion.value++;
+    }
     return ok;
   }
 
@@ -1646,6 +1654,7 @@ class ApiService {
     );
     if (res != null && res['success'] == true) {
       agentCrmVersion.value++;
+      pilgrimJourneysVersion.value++;
     }
     return res;
   }
@@ -1690,7 +1699,10 @@ class ApiService {
       roleOverride: 'agent',
     );
     final ok = res != null && res['success'] == true;
-    if (ok) agentCrmVersion.value++;
+    if (ok) {
+      agentCrmVersion.value++;
+      pilgrimJourneysVersion.value++;
+    }
     return ok;
   }
 
@@ -1709,23 +1721,42 @@ class ApiService {
     );
     if (res != null && res['success'] == true) {
       agentCrmVersion.value++;
+      pilgrimJourneysVersion.value++;
     }
     return res;
   }
 
   static Future<List<dynamic>> fetchBookings({
     int? agencyId,
+    int? packageId,
     String? mobile,
     String? bookingStatus,
   }) async {
+    final pkgParam =
+    (packageId != null && packageId > 0) ? '?package_id=$packageId' : '';
     final data = await _requestFlask(
       'GET',
-      '/api/agent/bookings',
+      '/api/agent/bookings$pkgParam',
       requiresAuth: true,
       roleOverride: 'agent',
     );
     if (data != null && data['success'] == true) {
-      var list = (data['bookings'] as List<dynamic>?) ?? [];
+      final rawList = (data['bookings'] as List<dynamic>?) ?? [];
+      var list = rawList.whereType().map((e) {
+        final item = JsonMap.from(e);
+        final rawSrc =
+        (item['source_label'] ?? item['booking_source'] ?? 'App')
+            .toString()
+            .trim()
+            .toLowerCase();
+        final isReferral = rawSrc.contains('referral') ||
+            rawSrc.contains('offline') ||
+            rawSrc.contains('walk');
+        item['booking_source'] = isReferral ? 'Referral' : 'App';
+        item['source_label'] = isReferral ? 'Referral' : 'App';
+        return item;
+      }).toList();
+
       if (bookingStatus != null && bookingStatus.isNotEmpty) {
         list = list
             .where((b) => (b['booking_status'] ?? '') == bookingStatus)
@@ -1734,6 +1765,32 @@ class ApiService {
       return list;
     }
     return [];
+  }
+
+  static Future<JsonMap?> createReferralBooking({
+    required int packageId,
+    required String pilgrimName,
+    required String mobile,
+    int seatsBooked = 1,
+  }) async {
+    final res = await _requestFlask(
+      'POST',
+      '/api/agent/bookings/referral',
+      payload: {
+        'package_id': packageId,
+        'pilgrim_name': pilgrimName.trim(),
+        'mobile': mobile.trim(),
+        'seats_booked': seatsBooked,
+      },
+      requiresAuth: true,
+      roleOverride: 'agent',
+    );
+    if (res != null && res['success'] == true) {
+      agentCrmVersion.value++;
+      pilgrimJourneysVersion.value++;
+      return res;
+    }
+    return null;
   }
 
   static Future<bool> createBooking({
@@ -1748,21 +1805,13 @@ class ApiService {
     int childrenCount = 0,
   }) async {
     if (activeRole == 'agent') {
-      final res = await _requestFlask(
-        'POST',
-        '/api/agent/bookings/referral',
-        payload: {
-          'package_id': packageId,
-          'pilgrim_name': pilgrimName.trim(),
-          'mobile': mobile.trim(),
-          'seats_booked': adultsCount,
-        },
-        requiresAuth: true,
-        roleOverride: 'agent',
+      final res = await createReferralBooking(
+        packageId: packageId,
+        pilgrimName: pilgrimName,
+        mobile: mobile,
+        seatsBooked: adultsCount,
       );
-      final ok = res != null && res['success'] == true;
-      if (ok) agentCrmVersion.value++;
-      return ok;
+      return res != null;
     }
 
     return createEnquiry(
@@ -1783,7 +1832,10 @@ class ApiService {
       roleOverride: 'agent',
     );
     final ok = res != null && res['success'] == true;
-    if (ok) agentCrmVersion.value++;
+    if (ok) {
+      agentCrmVersion.value++;
+      pilgrimJourneysVersion.value++;
+    }
     return ok;
   }
 

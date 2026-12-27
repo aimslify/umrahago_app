@@ -154,7 +154,30 @@ class PackageComparisonAiSheet extends StatefulWidget {
     return _resolveTitle(a).toLowerCase() == _resolveTitle(b).toLowerCase();
   }
 
+  /// Ensures candidate is a real database row with a valid agency and duration.
+  static bool _isRealDbPackage(JsonMap p) {
+    final id = _extractPkgId(p);
+    if (id == null || id <= 0) return false;
+
+    final agency = (p['agency_name'] ??
+        p['agencyName'] ??
+        (p['agency'] is Map ? p['agency']['agency_name'] : null) ??
+        '')
+        .toString()
+        .trim();
+    if (agency.isEmpty || agency.toLowerCase() == 'verified partner') {
+      return false;
+    }
+
+    if (_parseDuration(p) <= 0) return false;
+    if (_parsePrice(p) <= 0) return false;
+
+    return true;
+  }
+
   static bool _isLiveEligible(JsonMap p) {
+    if (!_isRealDbPackage(p)) return false;
+
     final status = (p['package_status'] ?? p['status'] ?? 'Published')
         .toString()
         .trim()
@@ -264,8 +287,13 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
       _selectedPkg = widget.initialSelectedPackages.first;
     }
     if (widget.initialSelectedPackages.length > 1) {
-      _matchedPkg = widget.initialSelectedPackages[1];
-    } else if (_selectedPkg != null) {
+      final candidate = widget.initialSelectedPackages[1];
+      if (PackageComparisonAiSheet._isLiveEligible(candidate)) {
+        _matchedPkg = candidate;
+      }
+    }
+    // Always re-fetch live marketplace data so fake/stale packages are never shown.
+    if (_selectedPkg != null) {
       _refreshLiveMatchIfNeeded();
     }
   }
@@ -276,8 +304,10 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
 
     setState(() => _isRefreshing = true);
     final rawLive = await ApiService.fetchPackages(forcePublicMarketplace: true);
-    final liveList =
-    rawLive.whereType().map((e) => JsonMap.from(e)).toList();
+    final liveList = rawLive
+        .whereType()
+        .map((e) => JsonMap.from(e))
+        .toList();
 
     if (!mounted) return;
     final match = PackageComparisonAiSheet._pickBestLiveMatch(sel, liveList);
@@ -547,7 +577,7 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'There are currently no other published packages with available seats to compare right now. Please check back soon.',
+                'There are currently no other verified live packages with available seats to compare right now. Please check back soon.',
                 style: TextStyle(
                   fontSize: 12.5,
                   color: AppColors.textSecondary,
@@ -591,7 +621,6 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. AI Verdict Banner
           _buildAiVerdictCard(
             price1: price1,
             price2: price2,
@@ -600,10 +629,7 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
             dur1: dur1,
             dur2: dur2,
           ),
-
           const SizedBox(height: 14),
-
-          // 2. Side-by-Side Header Cards with AgencyBannerCard
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -630,10 +656,7 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
               ),
             ],
           ),
-
           const SizedBox(height: 18),
-
-          // 3. Pricing & Value Section
           _buildSectionHeader(
             icon: Icons.payments_rounded,
             title: 'Pricing & Value',
@@ -664,10 +687,7 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
             rightWins: seats2 > seats1,
             winTag: 'More Open',
           ),
-
           const SizedBox(height: 14),
-
-          // 4. Schedule & Route Section
           _buildSectionHeader(
             icon: Icons.flight_takeoff_rounded,
             title: 'Schedule & Route',
@@ -704,10 +724,7 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
             rightWins: dur2 > dur1,
             winTag: 'Longer Stay',
           ),
-
           const SizedBox(height: 14),
-
-          // 5. Sacred Stay Proximity Section
           _buildSectionHeader(
             icon: Icons.mosque_rounded,
             title: 'Sacred Stay Proximity',
@@ -729,10 +746,7 @@ class _PackageComparisonAiSheetState extends State<PackageComparisonAiSheet> {
             rightWins: madMeters2 < madMeters1,
             winTag: 'Closer',
           ),
-
           const SizedBox(height: 14),
-
-          // 6. Inclusions & Comfort Section
           _buildSectionHeader(
             icon: Icons.verified_outlined,
             title: 'Inclusions & Comfort',

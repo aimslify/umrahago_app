@@ -227,53 +227,6 @@ class _AgentPackagesScreenState extends State<AgentPackagesScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      floatingActionButton: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 64),
-          child: AnimatedTouchCard(
-            onTap: () => _openCreatePackageScreen(context),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppColors.primary, AppColors.secondary],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(30),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primary.withValues(alpha: 0.35),
-                    blurRadius: 14,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  HugeIcon(
-                    icon: HugeIcons.strokeRoundedAddCircle,
-                    color: AppColors.royalGold,
-                    size: 22.0,
-                  ),
-                  SizedBox(width: 8),
-                  Text(
-                    'Create Package',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
       body: Column(
         children: [
           UmrahAppBar(

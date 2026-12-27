@@ -59,6 +59,7 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
       ApiService.fetchAgentProfile(),
       ApiService.fetchAgentAnalytics(days: _selectedDays),
       ApiService.fetchAgentOwnPackages(),
+      ApiService.fetchAgentDashboardData(),
     ]);
 
     if (!mounted) return;
@@ -66,52 +67,82 @@ class _AgentAnalyticsScreenState extends State<AgentAnalyticsScreen> {
     final profile = results[0] as JsonMap?;
     final analyticsRes = results[1] as JsonMap?;
     final rawPkgs = results[2] as List<JsonMap>;
-
-    if (analyticsRes == null || analyticsRes['success'] != true) {
-      setState(() {
-        _hasError = true;
-        _funnel = {};
-        _inventory = {};
-        _avgResponseMins = null;
-        _topDemandCities = [];
-        _ownPackages = [];
-        _isLoading = false;
-      });
-      return;
-    }
+    final dashData = results[3] as JsonMap?;
 
     final int currentAgentId =
         int.tryParse('${profile?['agent_id'] ?? 0}') ?? 0;
 
     // Strict ownership filter: keep ONLY packages created by this logged-in agent
     final List<JsonMap> strictlyOwned = [];
+    int totalSeatsSold = 0;
+    int totalSeatsCapacity = 0;
+
     for (final p in rawPkgs) {
       final ownerId =
           int.tryParse('${p['agent_id'] ?? p['agency_id'] ?? 0}') ?? 0;
       if (currentAgentId <= 0 || ownerId == currentAgentId) {
         strictlyOwned.add(p);
+        final booked = int.tryParse('${p['seats_booked'] ?? p['booked_seats'] ?? 0}') ?? 0;
+        final avail = int.tryParse('${p['available_seats'] ?? p['seats_left'] ?? 0}') ?? 0;
+        totalSeatsSold += booked;
+        totalSeatsCapacity += (booked + avail);
       }
     }
 
     final List<JsonMap> cities = [];
-    if (analyticsRes['top_demand_cities'] is List) {
+    if (analyticsRes != null && analyticsRes['top_demand_cities'] is List) {
       for (final c in (analyticsRes['top_demand_cities'] as List)) {
         if (c is Map) cities.add(JsonMap.from(c));
       }
     }
 
+    final JsonMap liveFunnel = analyticsRes?['funnel'] is Map
+        ? JsonMap.from(analyticsRes!['funnel'] as Map)
+        : <String, dynamic>{};
+
+    final statsMap = (dashData?['stats'] as Map?) ?? const <String, dynamic>{};
+
+    final int dashEnquiries = int.tryParse(
+            '${dashData?['active_enquiries'] ?? statsMap['active_enquiries'] ?? statsMap['total_enquiries'] ?? 0}') ??
+        0;
+    final int dashLeads = int.tryParse(
+            '${dashData?['total_leads'] ?? statsMap['total_leads'] ?? 0}') ??
+        0;
+    final int dashBookings = int.tryParse(
+            '${dashData?['total_bookings'] ?? statsMap['total_bookings'] ?? 0}') ??
+        0;
+
+    // Ensure live counts from dashboard database override 0s if present
+    if ((liveFunnel['enquiries'] == null || liveFunnel['enquiries'] == 0) && dashEnquiries > 0) {
+      liveFunnel['enquiries'] = dashEnquiries;
+    }
+    if ((liveFunnel['leads'] == null || liveFunnel['leads'] == 0) && dashLeads > 0) {
+      liveFunnel['leads'] = dashLeads;
+    }
+    if ((liveFunnel['online_bookings'] == null || liveFunnel['online_bookings'] == 0) && dashBookings > 0) {
+      liveFunnel['online_bookings'] = dashBookings;
+    }
+    if (liveFunnel['seats_sold'] == null || liveFunnel['seats_sold'] == 0) {
+      liveFunnel['seats_sold'] = totalSeatsSold;
+    }
+
+    final double computedOccupancy = totalSeatsCapacity > 0
+        ? ((totalSeatsSold / totalSeatsCapacity) * 100).clamp(0.0, 100.0)
+        : (double.tryParse('${analyticsRes?['inventory']?['occupancy_pct'] ?? 0}') ?? 0.0);
+
     setState(() {
-      _funnel = analyticsRes['funnel'] is Map
-          ? JsonMap.from(analyticsRes['funnel'] as Map)
-          : {};
-      _inventory = analyticsRes['inventory'] is Map
-          ? JsonMap.from(analyticsRes['inventory'] as Map)
-          : {};
+      _funnel = liveFunnel;
+      _inventory = <String, dynamic>{
+        'occupancy_pct': computedOccupancy,
+        'total_capacity': totalSeatsCapacity,
+        'seats_sold': totalSeatsSold,
+      };
       _avgResponseMins =
-          int.tryParse('${analyticsRes['avg_first_response_minutes'] ?? ''}');
+          int.tryParse('${analyticsRes?['avg_first_response_minutes'] ?? ''}');
       _topDemandCities = cities;
       _ownPackages = strictlyOwned;
       _isLoading = false;
+      _hasError = false;
     });
   }
 

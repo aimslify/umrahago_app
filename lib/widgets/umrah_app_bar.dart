@@ -45,38 +45,76 @@ class UmrahAppBar extends StatelessWidget implements PreferredSizeWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Center: Crescent Mosque Logo & Dual-Tone Brand Name
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CrescentMosqueLogo(size: 44),
-              const SizedBox(width: 8),
-              RichText(
-                text: TextSpan(
-                  children: [
-                    TextSpan(
-                      text: isAgentMode ? 'UmrahaGO ' : 'Umraha',
-                      style: const TextStyle(
-                        color: Color(0xFF064E3B), // Deep Royal Emerald
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                    TextSpan(
-                      text: isAgentMode ? 'Agent' : 'GO',
-                      style: const TextStyle(
-                        color: Color(0xFFB45309), // Warm Metallic Gold
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                  ],
+          // Center: Logo1 Image + Title for Agent Mode or Crescent Mosque Logo + Title for Pilgrim Mode
+          if (isAgentMode)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset(
+                  'assets/images/logo1.png',
+                  height: 36,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const CrescentMosqueLogo(size: 40),
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(width: 8),
+                RichText(
+                  text: const TextSpan(
+                    children: [
+                      TextSpan(
+                        text: 'UmrahaGO ',
+                        style: TextStyle(
+                          color: Color(0xFF064E3B), // Deep Royal Emerald
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      TextSpan(
+                        text: 'Agent',
+                        style: TextStyle(
+                          color: Color(0xFFB45309), // Warm Metallic Gold
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            )
+          else
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CrescentMosqueLogo(size: 44),
+                const SizedBox(width: 8),
+                RichText(
+                  text: const TextSpan(
+                    children: [
+                      TextSpan(
+                        text: 'Umraha',
+                        style: TextStyle(
+                          color: Color(0xFF064E3B), // Deep Royal Emerald
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      TextSpan(
+                        text: 'GO',
+                        style: TextStyle(
+                          color: Color(0xFFB45309), // Warm Metallic Gold
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
 
           // Right Side: Optional Agent Portal Switch Button
           if (onAgentPortalTap != null)

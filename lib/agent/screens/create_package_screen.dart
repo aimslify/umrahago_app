@@ -2249,9 +2249,15 @@ _buildBottomActionControls(),
                 final hotel = suggestions[index];
                 final hName =
                 (hotel['hotel_name'] ?? hotel['name'] ?? '').toString();
-                final hDist =
-                (hotel['walking_distance'] ?? hotel['distance'] ?? '')
-                    .toString();
+                final rawMeters = hotel['distance_meters'];
+                final hDist = (hotel['walking_distance_label'] ??
+                    hotel['walking_distance'] ??
+                    hotel['distance'] ??
+                    (rawMeters != null && rawMeters != 0
+                        ? '${rawMeters}m'
+                        : ''))
+                    .toString()
+                    .trim();
 
                 return ListTile(
                   dense: true,
@@ -2271,7 +2277,9 @@ _buildBottomActionControls(),
                     ),
                   ),
                   subtitle: Text(
-                    'Walking Distance: $hDist',
+                    hDist.isNotEmpty
+                        ? 'Walking Distance: $hDist'
+                        : 'Distance not listed',
                     style: const TextStyle(
                       fontSize: 11,
                       color: Color(0xFF047857),
